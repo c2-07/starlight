@@ -1,0 +1,30 @@
+{
+  "name": "starlight",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite dev --host 127.0.0.1 --port 5173 --strictPort",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "node --test test/*.test.js",
+    "test:browser": "node test/browser.mjs",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./jsconfig.json"
+  },
+  "dependencies": {
+    "@fontsource-variable/instrument-sans": "^5.2.5",
+    "@lucide/svelte": "^1.96.0",
+    "parse5": "^8.1.1",
+    "motion": "^15.0.3",
+    "simple-icons": "^16.0.0"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-node": "^6.0.8",
+    "@sveltejs/kit": "^3.7.0",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
+    "playwright-core": "^1.66.1",
+    "svelte": "^5.57.1",
+    "svelte-check": "^4.8.2",
+    "typescript": "^6.0.0",
+    "vite": "^8.0.12"
+  }
+}
