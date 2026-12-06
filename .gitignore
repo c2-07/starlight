@@ -1,0 +1,10 @@
+.cache/
+.direnv/
+.taste-skill/
+.svelte-kit/
+node_modules/
+build/
+dist/
+.DS_Store
+.env
+.env.*
