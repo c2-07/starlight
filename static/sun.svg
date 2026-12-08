@@ -1,0 +1,23 @@
+<svg viewBox="0 0 800 450" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <filter id="print">
+      <feTurbulence type="fractalNoise" baseFrequency=".55" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+    <pattern id="lines" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(28)"><path d="M0 0v6" stroke="#ffecc8" stroke-width="1.3"/></pattern>
+    <pattern id="light" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(-42)"><path d="M0 0v5" stroke="#fcf3d9" stroke-width="1.4"/></pattern>
+    <path id="hill" d="M-10 191Q95 167 249 298T824 410V459H-10Z"/>
+    <path id="ridge" d="M291 467Q374 396 476 335T665 236Q741 193 815 193V468Z"/>
+  </defs>
+  <path fill="#ffe9c8" d="M0 0h800v450H0z"/>
+  <circle cx="433" cy="195" r="137" fill="#fc542d"/>
+  <path fill="#ffb575" d="M0 179Q102 150 214 201T406 239Q542 208 677 147T830 138V450H0Z"/>
+  <path fill="#e86c3e" d="M0 250Q132 155 239 192T421 274T680 314L800 319V450H0"/>
+  <path fill="#b13e27" d="M0 306C276 365 378 231 527 244Q630 254 800 134V450H0"/>
+  <path fill="#773729" d="M0 375C211 393 298 261 446 282Q594 311 800 191V450H0"/>
+  <use href="#hill" fill="#273334"/><use href="#hill" fill="url(#lines)"/>
+  <use href="#ridge" fill="#263236"/><use href="#ridge" fill="url(#light)"/>
+  <path fill="#122228" d="M0 262C149 277 238 435 392 403S719 236 800 296V450H0"/>
+  <path d="M187 105q14-2 20 5 1-8 14-12m-56 42q11 0 14 4 2-6 10-8m-56-38q8-2 14 4 3-5 11-7" fill="none" stroke="#362c20" stroke-width="3"/>
+  <path filter="url(#print)" opacity=".38" style="mix-blend-mode:multiply" d="M0 0h800v450H0z"/>
+</svg>

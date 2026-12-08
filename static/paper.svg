@@ -1,0 +1,21 @@
+<svg viewBox="0 0 800 450" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1.5" fill="#d6d4cb"/></pattern>
+    <path id="spark" fill="#222" stroke="none" d="M0-33Q3-2 24 0 4 2 0 33-4 3-24 0-3-4 0-33"/>
+  </defs>
+  <path fill="#f7f6f0" d="M0 0h800v450H0z"/><path fill="url(#dots)" d="M0 0h800v450H0z"/>
+  <g stroke="#1d1e1c" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke-width="5">
+    <path d="M-10 265Q122 185 156 238C218 321 84 306 127 216Q155 149 256 179m-28-26 31 27-42 15" stroke-dasharray="12 11"/>
+    <path d="M510 291q135 76 156-18c22-92-75-72-52-11q17 45 200 19" stroke-dasharray="12 11"/>
+    <g transform="translate(401 224) rotate(-8)">
+      <path fill="#222" d="M-110-104 51-108Q64-108 70-100L113-61Q119-56 119-46V107Q119 116 109 117L-52 119Q-61 119-66 113L-111 61Q-117 55-117 45V-96Q-117-103-110-104Z"/>
+      <path fill="white" d="M-99-92 57-95 96-60-60-57Z"/>
+      <rect x="-53" y="-45" width="158" height="150" rx="7" fill="white"/>
+      <path stroke="none" fill="#191918" d="M-33-17H5L61 54V-10L46-12V-20H86V-12L75-10V80L57 83-8-1V68L9 70V79H-33V71L-22 68V-8L-33-9Z"/>
+    </g>
+    <use href="#spark" transform="translate(553 81) rotate(12)"/>
+    <use href="#spark" transform="translate(593 123) scale(.6)"/>
+    <use href="#spark" transform="translate(257 316) scale(.9)"/>
+    <path d="m227 88 22 19m7-46 10 35m28-40-3 28M522 348l18 20m4-40 28 10"/>
+  </g>
+</svg>
