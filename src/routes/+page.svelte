@@ -223,7 +223,7 @@
       pins: data, collections: library.collections.filter(c => data.some(p => p.collections.includes(c.id))),
     } : data
     a.href = URL.createObjectURL(new Blob([JSON.stringify(json, null, 2)], { type: 'application/json' }))
-    a.download = `pinfolio-${Array.isArray(data) ? 'pins' : 'library'}.json`
+    a.download = `starlight-${Array.isArray(data) ? 'pins' : 'library'}.json`
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   }
@@ -276,7 +276,7 @@
   })
 </script>
 
-<svelte:head><title>{heading} · Pinfolio</title></svelte:head>
+<svelte:head><title>{heading} · Starlight</title></svelte:head>
 <svelte:window onkeydown={keydown} onpaste={paste} onstorage={sync}
   onpointerdown={e => { if (menu && !e.target.closest('.tools')) menu = '' }} />
 

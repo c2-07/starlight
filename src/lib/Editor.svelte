@@ -114,7 +114,7 @@
 
 <Dialog title={headings[kind]} {close}>
   {#if kind === 'settings'}
-    <p>Pinfolio saves your library in this browser. Clearing site data removes your pins.</p>
+    <p>Starlight saves your library in this browser. Clearing site data removes your pins.</p>
     <button class="secondary" onclick={() => download(library)}><Download size={16} />Export library as JSON</button>
     {#if library.pins.some(p => p.sample)}
       <hr />

@@ -1,6 +1,6 @@
-# Pinfolio
+# Starlight
 
-Starlight is the SvelteKit project for Pinfolio, a personal library of YouTube, Instagram, GitHub, Notion and Medium links. It uses Svelte 5, Motion for JavaScript, SvelteKit's Node adapter and browser local storage.
+Starlight is a personal library of YouTube, Instagram, GitHub, Notion and Medium links. It uses Svelte 5, Motion for JavaScript, SvelteKit's Node adapter and browser local storage.
 
 ## Local development
 
@@ -30,7 +30,7 @@ The last step uses installed Google Chrome with an isolated profile. It reads th
 
 ## Data and previews
 
-Use the same browser profile, hostname and port to access the same local library. On first use, the app copies an existing `pinfolio.v1` library at that origin to `starlight.v1`. The original is left intact. Subsequent edits stay separate. New libraries start with 28 examples. Libraries with older examples get a one-time replacement, keeping personal saves, notes and collections. Libraries that already removed all examples stay as they are. Clearing site data removes saves. There is no account or cloud sync.
+Use the same browser profile, hostname and port to access the same local library (`starlight.v1`). New libraries start with 28 examples. Libraries with older examples get a one-time replacement, keeping personal saves, notes and collections. Libraries that already removed all examples stay as they are. Clearing site data removes saves. There is no account or cloud sync.
 
 Saving writes to browser storage before requesting public metadata via `POST /api/preview`. The server uses YouTube oEmbed for videos and parses page headers with `parse5` for other links. It follows redirects only within a supported source. For public GitHub repositories, it also requests the language, stars and forks from GitHub’s API. These counts are snapshots. Rate limits, private pages and missing images may limit the available previews. External thumbnail hosts receive image requests. Exported JSON contains links and metadata, not copies of media.
 

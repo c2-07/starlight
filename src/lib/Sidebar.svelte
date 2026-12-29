@@ -25,7 +25,7 @@
 
 <aside {@attach appear('sidebar')} aria-label="Library navigation">
   <header>
-    <button class="brand" onclick={() => navigate('All pins')}><img src="/mark.svg" width="26" alt="" />Pinfolio</button>
+    <button class="brand" onclick={() => navigate('All pins')}><img src="/mark.svg" width="26" alt="" />Starlight</button>
     <button class="icon" title="Hide sidebar" aria-label="Hide sidebar" onclick={toggle}><PanelLeft size={17} /></button>
   </header>
   <label class="search">

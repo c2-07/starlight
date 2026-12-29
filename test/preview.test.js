@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { POST } from '../src/routes/api/preview/+server.js'
 
-const url = new URL('https://pinfolio.test/api/preview')
+const url = new URL('https://starlight.test/api/preview')
 function send(body, origin = url.origin) {
   const request = new Request(url, { method: 'POST', body, headers: { origin, 'content-type': 'text/plain' } })
   return POST({ request, url })

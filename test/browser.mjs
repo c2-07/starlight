@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { server } from '../build/server/server.js'
 import { storageKey } from '../src/lib/library.js'
 
-const root = 'https://pinfolio.test/'
+const root = 'https://starlight.test/'
 await server.init({ env: {} })
 const response = await server.respond(new Request(root, { headers: { accept: 'text/html' } }), {
   getClientAddress: () => '127.0.0.1',

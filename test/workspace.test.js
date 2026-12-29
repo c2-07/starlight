@@ -8,9 +8,9 @@ import {
   defaults, findPins, inScope, loadLibrary, parseLink, parseTags, relatedPins, storageKey, withPreview,
 } from '../src/lib/library.js'
 
-test('an existing library is copied once; a new empty library stays empty', () => {
+test('an existing library is loaded; a new empty library stays empty', () => {
   const previous = { ...examples(), layout: 'list' }
-  const values = new Map([['pinfolio.v1', JSON.stringify(previous)]])
+  const values = new Map([[storageKey, JSON.stringify(previous)]])
   const storage = { getItem: key => values.get(key) }
   const copy = loadLibrary(storage, examples)
   assert.deepEqual(copy.pins, previous.pins)
@@ -18,7 +18,6 @@ test('an existing library is copied once; a new empty library stays empty', () =
   copy.pins = []
   values.set(storageKey, JSON.stringify(copy))
   assert.deepEqual(loadLibrary(storage, examples).pins, [])
-  assert.deepEqual(JSON.parse(values.get('pinfolio.v1')), previous)
   values.set(storageKey, 'invalid')
   assert.throws(() => loadLibrary(storage, examples))
 })
@@ -28,28 +27,26 @@ test('tag parsing keeps multiword tags and removes blanks and repeated tags', ()
 })
 
 test('old sample libraries upgrade once without losing personal pins or duplicating collections', () => {
-  for (const key of [storageKey, 'pinfolio.v1']) {
-    const personal = { ...parseLink('youtu.be/w7i4amO_zaE?t=37'), note: 'At 37s', id: 'my-pin', collections: ['c1'], tags: [] }
-    const previous = {
-      pins: [personal, { id: key === storageKey ? 'demo-portrait' : 'sample1', sample: true }],
-      collections: [{ id: 'c1', name: 'Development' }, { id: 'mine', name: 'My links' }],
-      settings: { gap: 15 },
-    }
-    const values = new Map([[key, JSON.stringify(previous)]])
-    const storage = { getItem: k => values.get(k) }
-    const upgraded = loadLibrary(storage, examples)
-    assert.deepEqual(upgraded.pins.filter(p => p.key === personal.key), [personal])
-    assert.ok(upgraded.pins.every(p => p.url && !p.image?.startsWith('/art/')))
-    assert.equal(upgraded.collections.filter(c => c.name === 'Development').length, 1)
-    assert.ok(upgraded.pins.find(p => p.title === 'ThePrimeagen/harpoon').collections.includes('c1'))
-    assert.equal(upgraded.settings.gap, 15)
-    assert.deepEqual(upgraded.collections[1], previous.collections[1])
-    upgraded.pins.pop()
-    values.set(storageKey, JSON.stringify(upgraded))
-    assert.deepEqual(loadLibrary(storage, examples), upgraded)
-    values.set(storageKey, JSON.stringify({ ...previous, pins: [personal] }))
-    assert.deepEqual(loadLibrary(storage, examples).pins, [personal])
+  const personal = { ...parseLink('youtu.be/w7i4amO_zaE?t=37'), note: 'At 37s', id: 'my-pin', collections: ['c1'], tags: [] }
+  const previous = {
+    pins: [personal, { id: 'demo-portrait', sample: true }],
+    collections: [{ id: 'c1', name: 'Development' }, { id: 'mine', name: 'My links' }],
+    settings: { gap: 15 },
   }
+  const values = new Map([[storageKey, JSON.stringify(previous)]])
+  const storage = { getItem: k => values.get(k) }
+  const upgraded = loadLibrary(storage, examples)
+  assert.deepEqual(upgraded.pins.filter(p => p.key === personal.key), [personal])
+  assert.ok(upgraded.pins.every(p => p.url && !p.image?.startsWith('/art/')))
+  assert.equal(upgraded.collections.filter(c => c.name === 'Development').length, 1)
+  assert.ok(upgraded.pins.find(p => p.title === 'ThePrimeagen/harpoon').collections.includes('c1'))
+  assert.equal(upgraded.settings.gap, 15)
+  assert.deepEqual(upgraded.collections[1], previous.collections[1])
+  upgraded.pins.pop()
+  values.set(storageKey, JSON.stringify(upgraded))
+  assert.deepEqual(loadLibrary(storage, examples), upgraded)
+  values.set(storageKey, JSON.stringify({ ...previous, pins: [personal] }))
+  assert.deepEqual(loadLibrary(storage, examples).pins, [personal])
 })
 
 test('starter pins link directly to posts and videos and each thumbnail exists locally', () => {

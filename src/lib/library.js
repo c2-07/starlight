@@ -125,7 +125,7 @@ export const defaults = {
 
 // A one-time copy protects a library created with the React prototype.
 export function loadLibrary(storage, seed) {
-  const saved = storage.getItem(storageKey) ?? storage.getItem('pinfolio.v1')
+  const saved = storage.getItem(storageKey)
   const library = saved ? JSON.parse(saved) : seed()
   if (!Array.isArray(library.pins) || !Array.isArray(library.collections)) throw Error('Invalid library')
   if (!library.exampleVersion && library.pins.some(p => p.sample)) {
