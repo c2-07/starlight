@@ -1,0 +1,28 @@
+<svg viewBox="0 0 500 500" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="paper" x1=".32" x2=".73" y2="1">
+      <stop stop-color="#723836"/>
+      <stop offset=".31" stop-color="#ff703d"/>
+      <stop offset=".68" stop-color="#ffb064"/>
+      <stop offset="1" stop-color="#e98762"/>
+    </linearGradient>
+    <filter id="grain">
+      <feTurbulence type="fractalNoise" baseFrequency=".67" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+    <filter id="edge" x="-50%" y="-50%" width="200%" height="200%">
+      <feTurbulence baseFrequency=".025" numOctaves="7" result="cloud" seed="12"/>
+      <feDisplacementMap in="SourceGraphic" in2="cloud" scale="30" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+  <path fill="url(#paper)" d="M0 0h500v500H0z"/>
+  <circle cx="234" cy="224" r="138" fill="#ffefd0"/>
+  <g filter="url(#edge)">
+    <path d="M-25 295 35 245 192 287 262 246 382 230 472 155 540 177V550H-25" fill="#e55432"/>
+    <path d="M-25 205 39 230 121 272 247 314 298 305 400 365 475 342 540 295V540H-25" fill="#9c3231"/>
+    <path d="M-25 338 80 349 260 307 376 290 529 191V530H-25" fill="#4b2430"/>
+    <path d="M-35 268 118 328 211 397 326 424 521 305V530H-35" fill="#261a25"/>
+    <path d="M-35 410 118 446 211 415 326 366 521 303V530H-35" fill="#12151d"/>
+  </g>
+  <path d="M0 0h500v500H0z" filter="url(#grain)" opacity=".6" style="mix-blend-mode:overlay"/>
+</svg>

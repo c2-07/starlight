@@ -1,0 +1,16 @@
+<svg viewBox="0 0 720 270" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="1" y2=".5"><stop stop-color="#a594fb"/><stop offset=".65" stop-color="#f6c7e7"/><stop offset="1" stop-color="#ffae88"/></linearGradient>
+    <linearGradient id="a" x2=".85" y2=".37"><stop stop-color="#745ce4"/><stop offset=".47" stop-color="#ffb5b6"/><stop offset="1" stop-color="#ffe7bd"/></linearGradient>
+    <linearGradient id="b" x2="1" y2=".16"><stop stop-color="#ffc9c8"/><stop offset=".5" stop-color="#e89def"/><stop offset="1" stop-color="#aea0ff"/></linearGradient>
+    <linearGradient id="c" x2="1" y2=".5"><stop stop-color="#8169df"/><stop offset="1" stop-color="#e88eeb"/></linearGradient>
+    <filter id="texture"><feTurbulence baseFrequency=".6" type="fractalNoise" numOctaves="3" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter>
+  </defs>
+  <path fill="url(#ground)" d="M0 0h720v270H0z"/>
+  <path fill="url(#a)" d="M0 250Q158 -55 350 80T720 76V270H0"/>
+  <path fill="url(#b)" d="M0 72C260 333 412 -101 720 8V270H0"/>
+  <path fill="url(#c)" d="M0 214C305 271 288 -123 720 157V270H0"/>
+  <path fill="url(#a)" d="M250 270C444 205 536 -98 720 38V270"/>
+  <path fill="url(#b)" d="M0 149C170 -166 206 325 578 270H0"/>
+  <path filter="url(#texture)" opacity=".47" style="mix-blend-mode:overlay" d="M0 0h720v270H0z"/>
+</svg>
