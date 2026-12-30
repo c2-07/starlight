@@ -72,6 +72,8 @@
   ]
   const shortcuts: [string, string][] = [
     ['Search current view', '⌘ K'],
+    ['Add pin', 'N'],
+    ['Toggle sidebar', '⌘ \\'],
     ['Select all pins', '⌘ A'],
     ['Expand focused card', 'Space'],
     ['Previous / next preview', '← / →'],
