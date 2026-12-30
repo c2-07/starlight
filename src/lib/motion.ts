@@ -3,7 +3,7 @@ import { tick } from 'svelte'
 import type { Attachment } from 'svelte/attachments'
 import type { TransitionConfig } from 'svelte/transition'
 
-export type AppearKind = 'inspector' | 'toolbar' | 'popover' | 'preview' | 'dialog' | 'sidebar' | 'toast'
+export type AppearKind = 'inspector' | 'toolbar' | 'popover' | 'preview' | 'dialog' | 'sidebar' | 'toast' | 'shade'
 export type ExitKind = 'popover' | 'inspector' | 'toolbar' | 'toast' | 'sidebar' | 'shade'
 
 export interface RectSnapshot {
@@ -11,21 +11,200 @@ export interface RectSnapshot {
   top: number
   width: number
   height: number
+  radius: number
+}
+
+export interface PanelTransitionParams {
+  side: 'left' | 'right'
+  overlay: boolean
+  floating?: boolean
 }
 
 export const springs = {
   snappy: { type: 'spring' as const, visualDuration: 0.22, bounce: 0.08 },
   calm: { type: 'spring' as const, visualDuration: 0.3, bounce: 0.04 },
+  drawer: { type: 'spring' as const, visualDuration: 0.34, bounce: 0 },
   reflow: { type: 'spring' as const, visualDuration: 0.34, bounce: 0.06 },
   dock: { type: 'spring' as const, visualDuration: 0.32, bounce: 0.1 },
   pop: { type: 'spring' as const, visualDuration: 0.26, bounce: 0.42 },
   settle: { type: 'spring' as const, visualDuration: 0.28, bounce: 0.12 },
+  spotlight: { type: 'spring' as const, visualDuration: 0.42, bounce: 0.08 },
+  spotlightDown: { type: 'spring' as const, visualDuration: 0.36, bounce: 0.02 },
+  quickLookIn: { type: 'spring' as const, visualDuration: 0.36, bounce: 0.08 },
+  quickLookOut: { type: 'spring' as const, visualDuration: 0.28, bounce: 0 },
 }
 
 export const exitEase: [number, number, number, number] = [0.32, 0.72, 0, 1]
+export const notionEase: [number, number, number, number] = [0.22, 1, 0.36, 1]
 
 export const isReducedMotion = (): boolean =>
   typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
+
+const panelAnims = new WeakMap<HTMLElement, Array<ReturnType<typeof animate>>>()
+const panelGens = new WeakMap<HTMLElement, number>()
+
+function cancelPanelAnims(node: HTMLElement): number {
+  const prev = panelAnims.get(node)
+  if (prev) {
+    for (const a of prev) a.cancel()
+    panelAnims.delete(node)
+  }
+  const nextGen = (panelGens.get(node) ?? 0) + 1
+  panelGens.set(node, nextGen)
+  return nextGen
+}
+
+function clearPanelStyles(node: HTMLElement, inner: HTMLElement | null): void {
+  node.style.width = ''
+  node.style.paddingLeft = ''
+  node.style.overflow = ''
+  node.style.minWidth = ''
+  node.style.transform = ''
+  node.style.pointerEvents = ''
+  if (inner) {
+    inner.style.transform = ''
+    inner.style.opacity = ''
+  }
+}
+
+export function panelIn(node: HTMLElement, params: PanelTransitionParams): TransitionConfig {
+  const { side, overlay, floating = false } = params
+  const inner = node.firstElementChild instanceof HTMLElement ? node.firstElementChild : null
+  const gen = cancelPanelAnims(node)
+
+  if (isReducedMotion()) {
+    clearPanelStyles(node, inner)
+    return { duration: 0 }
+  }
+
+  node.style.pointerEvents = ''
+
+  if (overlay) {
+    node.style.width = ''
+    node.style.paddingLeft = ''
+    node.style.overflow = ''
+    node.style.minWidth = ''
+    const startX = side === 'left' ? '-100%' : '104%'
+    const anim = animate(node, { x: [startX, '0%'] }, springs.drawer)
+    panelAnims.set(node, [anim])
+    anim.finished
+      .then(() => {
+        if (panelGens.get(node) === gen) {
+          node.style.transform = ''
+          panelAnims.delete(node)
+        }
+      })
+      .catch(() => {})
+    return { duration: 360 }
+  }
+
+  if (side === 'left') {
+    const startX = floating ? -20 : -24
+    const duration = floating ? 0.19 : 0.24
+    const anim = animate(node, { x: [startX, 0], opacity: [0, 1] }, { duration, ease: notionEase })
+    panelAnims.set(node, [anim])
+    anim.finished
+      .then(() => {
+        if (panelGens.get(node) === gen) {
+          node.style.transform = ''
+          node.style.opacity = ''
+          panelAnims.delete(node)
+        }
+      })
+      .catch(() => {})
+    return { duration: Math.round(duration * 1000) }
+  }
+
+  const startW = node.style.width ? parseFloat(node.style.width) || 0 : 0
+  const startPad = side === 'right' && node.style.paddingLeft ? parseFloat(node.style.paddingLeft) || 0 : 0
+
+  node.style.width = ''
+  node.style.paddingLeft = ''
+  const targetW = node.getBoundingClientRect().width
+  const targetPad = side === 'right' ? parseFloat(getComputedStyle(node).paddingLeft) || 8 : 0
+
+  node.style.overflow = 'hidden'
+  node.style.minWidth = '0'
+
+  const anims: Array<ReturnType<typeof animate>> = []
+  const outerFrames =
+    side === 'right'
+      ? { width: [`${startW}px`, `${targetW}px`], paddingLeft: [`${startPad}px`, `${targetPad}px`] }
+      : { width: [`${startW}px`, `${targetW}px`] }
+  const outerAnim = animate(node, outerFrames, springs.drawer)
+  anims.push(outerAnim)
+
+  if (inner) {
+    const innerAnim = animate(
+      inner,
+      { x: [side === 'left' ? -32 : 32, 0], opacity: [0, 1] },
+      springs.drawer,
+    )
+    anims.push(innerAnim)
+  }
+
+  panelAnims.set(node, anims)
+  Promise.all(anims.map((a) => a.finished))
+    .then(() => {
+      if (panelGens.get(node) === gen) {
+        clearPanelStyles(node, inner)
+        panelAnims.delete(node)
+      }
+    })
+    .catch(() => {})
+
+  return { duration: 340 }
+}
+
+export function panelOut(node: HTMLElement, params: PanelTransitionParams): TransitionConfig {
+  const { side, overlay, floating = false } = params
+  const inner = node.firstElementChild instanceof HTMLElement ? node.firstElementChild : null
+  cancelPanelAnims(node)
+
+  if (isReducedMotion()) {
+    clearPanelStyles(node, inner)
+    return { duration: 0 }
+  }
+
+  node.style.pointerEvents = 'none'
+
+  if (overlay) {
+    const endX = side === 'left' ? '-100%' : '104%'
+    const anim = animate(node, { x: [endX] }, { duration: 0.25, ease: exitEase })
+    panelAnims.set(node, [anim])
+    return { duration: 250 }
+  }
+
+  if (side === 'left') {
+    const endX = floating ? -18 : -24
+    const duration = floating ? 0.15 : 0.22
+    const anim = animate(node, { x: [0, endX], opacity: [1, 0] }, { duration, ease: exitEase })
+    panelAnims.set(node, [anim])
+    return { duration: Math.round(duration * 1000) }
+  }
+
+  const currentW = node.getBoundingClientRect().width
+  const currentPad = side === 'right' ? parseFloat(getComputedStyle(node).paddingLeft) || 0 : 0
+
+  node.style.overflow = 'hidden'
+  node.style.minWidth = '0'
+
+  const anims: Array<ReturnType<typeof animate>> = []
+  const outerFrames =
+    side === 'right'
+      ? { width: [`${currentW}px`, '0px'], paddingLeft: [`${currentPad}px`, '0px'] }
+      : { width: [`${currentW}px`, '0px'] }
+  anims.push(animate(node, outerFrames, { duration: 0.26, ease: exitEase }))
+
+  if (inner) {
+    anims.push(
+      animate(inner, { x: [0, side === 'left' ? -32 : 32], opacity: [1, 0] }, { duration: 0.22, ease: exitEase }),
+    )
+  }
+
+  panelAnims.set(node, anims)
+  return { duration: 260 }
+}
 
 export const appear = (kind: AppearKind = 'popover'): Attachment<HTMLElement> => (node) => {
   if (isReducedMotion()) return
@@ -37,6 +216,7 @@ export const appear = (kind: AppearKind = 'popover'): Attachment<HTMLElement> =>
     dialog: { frames: { opacity: [0, 1], y: [10, 0], scale: [0.96, 1] }, spring: springs.calm },
     sidebar: { frames: { opacity: [0, 1], x: [-20, 0] }, spring: springs.calm },
     preview: { frames: { opacity: [0, 1], scale: [0.9, 1] }, spring: springs.calm },
+    shade: { frames: { opacity: [0, 1] }, spring: { duration: 0.22, ease: exitEase } },
   }[kind]
   const controls = animate(node, config.frames, config.spring)
   return () => controls.cancel()
@@ -122,44 +302,108 @@ export function glideY(
   animate(pill, { y: top, height }, springs.snappy)
 }
 
+function escapeId(id: string): string {
+  return typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(id) : id.replace(/"/g, '\\"')
+}
+
+function isRectOnScreen(r: DOMRect): boolean {
+  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth
+}
+
 export function findPinRect(id: string): RectSnapshot | null {
   if (typeof document === 'undefined') return null
-  const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(id) : id.replace(/"/g, '\\"')
-  const el =
-    document.querySelector<HTMLElement>(`[data-pin-cover="${escaped}"]`) ||
-    document.querySelector<HTMLElement>(`[data-pin-thumb="${escaped}"]`)
-  if (!el) return null
-  const r = el.getBoundingClientRect()
-  if (r.width <= 0 || r.height <= 0 || r.bottom <= 0 || r.top >= innerHeight) return null
-  return { left: r.left, top: r.top, width: r.width, height: r.height }
+  const escaped = escapeId(id)
+  const cover = document.querySelector<HTMLElement>(`[data-pin-cover="${escaped}"]`)
+  if (cover) {
+    const r = cover.getBoundingClientRect()
+    if (isRectOnScreen(r)) {
+      const radius = parseFloat(getComputedStyle(cover).borderRadius) || 10
+      return { left: r.left, top: r.top, width: r.width, height: r.height, radius }
+    }
+  }
+  const thumb = document.querySelector<HTMLElement>(`[data-pin-thumb="${escaped}"]`)
+  if (!thumb) return null
+  const subject = thumb.querySelector<HTMLElement>('.media.framed .subject')
+  if (subject) {
+    const sr = subject.getBoundingClientRect()
+    if (isRectOnScreen(sr)) {
+      const radius = parseFloat(getComputedStyle(subject).borderRadius) || 0
+      return { left: sr.left, top: sr.top, width: sr.width, height: sr.height, radius }
+    }
+  }
+  const r = thumb.getBoundingClientRect()
+  if (!isRectOnScreen(r)) return null
+  const host = thumb.closest<HTMLElement>('.tile, .cover, .thumb') || thumb
+  const radius = parseFloat(getComputedStyle(host).borderRadius) || 10
+  return { left: r.left, top: r.top, width: r.width, height: r.height, radius }
+}
+
+export function scrollPinIntoView(id: string): void {
+  if (typeof document === 'undefined') return
+  const escaped = escapeId(id)
+  if (document.querySelector(`[data-pin-cover="${escaped}"]`)) return
+  const thumb = document.querySelector<HTMLElement>(`[data-pin-thumb="${escaped}"]`)
+  if (thumb) {
+    thumb.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+}
+
+function quickLookGeometry(from: RectSnapshot, target: DOMRect, targetRadius = 12) {
+  const dx = from.left + from.width / 2 - (target.left + target.width / 2)
+  const dy = from.top + from.height / 2 - (target.top + target.height / 2)
+  const s = Math.max(0.08, Math.min(1.5, Math.max(from.width / target.width, from.height / target.height)))
+  const insetX = Math.max(0, (target.width - from.width / s) / 2)
+  const insetY = Math.max(0, (target.height - from.height / s) / 2)
+  const rFrom = Math.min(Math.min(target.width, target.height) / 2, (from.radius || 0) / s)
+  const fromClip = `inset(${insetY.toFixed(2)}px ${insetX.toFixed(2)}px ${insetY.toFixed(2)}px ${insetX.toFixed(2)}px round ${rFrom.toFixed(2)}px)`
+  const toClip = `inset(0px 0px 0px 0px round ${targetRadius}px)`
+  return { dx, dy, s, fromClip, toClip }
 }
 
 export function quickLookEnter(frame: HTMLElement, from: RectSnapshot | null): void {
-  if (isReducedMotion()) return
-  const target = frame.getBoundingClientRect()
-  if (!from || target.width <= 0 || target.height <= 0) {
-    animate(frame, { opacity: [0, 1], scale: [0.9, 1] }, springs.calm)
+  if (isReducedMotion()) {
+    frame.style.opacity = '1'
+    frame.style.transform = ''
+    frame.style.clipPath = ''
     return
   }
-  const dx = from.left + from.width / 2 - (target.left + target.width / 2)
-  const dy = from.top + from.height / 2 - (target.top + target.height / 2)
-  const sx = Math.max(0.12, Math.min(1, Math.min(from.width / target.width, from.height / target.height)))
-  animate(frame, { x: [dx, 0], y: [dy, 0], scale: [sx, 1], opacity: [0.85, 1] }, springs.calm)
+  const target = frame.getBoundingClientRect()
+  if (!from || target.width <= 0 || target.height <= 0) {
+    const anim = animate(frame, { opacity: [0, 1], scale: [0.9, 1] }, springs.quickLookIn)
+    anim.finished
+      .then(() => {
+        frame.style.transform = ''
+        frame.style.opacity = '1'
+      })
+      .catch(() => {})
+    return
+  }
+  const { dx, dy, s, fromClip, toClip } = quickLookGeometry(from, target, 12)
+  const anim = animate(
+    frame,
+    { x: [dx, 0], y: [dy, 0], scale: [s, 1], clipPath: [fromClip, toClip], opacity: [0.96, 1] },
+    springs.quickLookIn,
+  )
+  anim.finished
+    .then(() => {
+      frame.style.clipPath = ''
+      frame.style.transform = ''
+      frame.style.opacity = '1'
+    })
+    .catch(() => {})
 }
 
 export async function quickLookExit(frame: HTMLElement | null, to: RectSnapshot | null): Promise<void> {
   if (isReducedMotion() || !frame) return
   const current = frame.getBoundingClientRect()
   if (!to || current.width <= 0 || current.height <= 0) {
-    await animate(frame, { scale: [1, 0.9], opacity: [1, 0] }, { duration: 0.18, ease: exitEase }).finished
+    await animate(frame, { scale: [1, 0.88], opacity: [1, 0] }, { duration: 0.2, ease: exitEase }).finished
     return
   }
-  const dx = to.left + to.width / 2 - (current.left + current.width / 2)
-  const dy = to.top + to.height / 2 - (current.top + current.height / 2)
-  const sx = Math.max(0.12, Math.min(1, Math.min(to.width / current.width, to.height / current.height)))
+  const { dx, dy, s, fromClip, toClip } = quickLookGeometry(to, current, 12)
   await animate(
     frame,
-    { x: [0, dx], y: [0, dy], scale: [1, sx], opacity: [1, 0.2] },
-    { duration: 0.2, ease: exitEase },
+    { x: [0, dx], y: [0, dy], scale: [1, s], clipPath: [toClip, fromClip], opacity: [1, 0.92] },
+    springs.quickLookOut,
   ).finished
 }
