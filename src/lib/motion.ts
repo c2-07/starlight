@@ -24,12 +24,12 @@ export const springs = {
   snappy: { type: 'spring' as const, visualDuration: 0.22, bounce: 0.08 },
   calm: { type: 'spring' as const, visualDuration: 0.3, bounce: 0.04 },
   drawer: { type: 'spring' as const, visualDuration: 0.34, bounce: 0 },
+  peekIn: { type: 'spring' as const, visualDuration: 0.28, bounce: 0.04 },
   reflow: { type: 'spring' as const, visualDuration: 0.34, bounce: 0.06 },
   dock: { type: 'spring' as const, visualDuration: 0.32, bounce: 0.1 },
   pop: { type: 'spring' as const, visualDuration: 0.26, bounce: 0.42 },
   settle: { type: 'spring' as const, visualDuration: 0.28, bounce: 0.12 },
-  spotlight: { type: 'spring' as const, visualDuration: 0.42, bounce: 0.08 },
-  spotlightDown: { type: 'spring' as const, visualDuration: 0.36, bounce: 0.02 },
+  commandIn: { type: 'spring' as const, visualDuration: 0.3, bounce: 0.04 },
   quickLookIn: { type: 'spring' as const, visualDuration: 0.36, bounce: 0.08 },
   quickLookOut: { type: 'spring' as const, visualDuration: 0.28, bounce: 0 },
 }
@@ -99,9 +99,10 @@ export function panelIn(node: HTMLElement, params: PanelTransitionParams): Trans
   }
 
   if (side === 'left') {
-    const startX = floating ? -20 : -24
-    const duration = floating ? 0.19 : 0.24
-    const anim = animate(node, { x: [startX, 0], opacity: [0, 1] }, { duration, ease: notionEase })
+    const startX = -24
+    const anim = floating
+      ? animate(node, { x: [startX, 0], opacity: [0.4, 1] }, springs.peekIn)
+      : animate(node, { x: [startX, 0], opacity: [0, 1] }, { duration: 0.24, ease: notionEase })
     panelAnims.set(node, [anim])
     anim.finished
       .then(() => {
@@ -112,7 +113,7 @@ export function panelIn(node: HTMLElement, params: PanelTransitionParams): Trans
         }
       })
       .catch(() => {})
-    return { duration: Math.round(duration * 1000) }
+    return { duration: floating ? 280 : 240 }
   }
 
   const startW = node.style.width ? parseFloat(node.style.width) || 0 : 0
@@ -137,7 +138,7 @@ export function panelIn(node: HTMLElement, params: PanelTransitionParams): Trans
   if (inner) {
     const innerAnim = animate(
       inner,
-      { x: [side === 'left' ? -32 : 32, 0], opacity: [0, 1] },
+      { x: [32, 0], opacity: [0, 1] },
       springs.drawer,
     )
     anims.push(innerAnim)
@@ -198,7 +199,7 @@ export function panelOut(node: HTMLElement, params: PanelTransitionParams): Tran
 
   if (inner) {
     anims.push(
-      animate(inner, { x: [0, side === 'left' ? -32 : 32], opacity: [1, 0] }, { duration: 0.22, ease: exitEase }),
+      animate(inner, { x: [0, 32], opacity: [1, 0] }, { duration: 0.22, ease: exitEase }),
     )
   }
 
@@ -220,6 +221,39 @@ export const appear = (kind: AppearKind = 'popover'): Attachment<HTMLElement> =>
   }[kind]
   const controls = animate(node, config.frames, config.spring)
   return () => controls.cancel()
+}
+
+export function commandIn(node: HTMLElement): TransitionConfig {
+  if (isReducedMotion()) {
+    node.style.transform = ''
+    node.style.opacity = ''
+    return { duration: 0 }
+  }
+  node.style.opacity = '0'
+  node.style.transform = 'translateY(-48px) scale(0.97)'
+  const anim = animate(
+    node,
+    { opacity: [0, 1], y: [-48, 0], scale: [0.97, 1] },
+    { ...springs.commandIn, delay: 0.03 },
+  )
+  anim.finished
+    .then(() => {
+      node.style.transform = ''
+      node.style.opacity = ''
+    })
+    .catch(() => {})
+  return { duration: 330 }
+}
+
+export function commandOut(node: HTMLElement): TransitionConfig {
+  node.style.pointerEvents = 'none'
+  if (isReducedMotion()) return { duration: 0 }
+  animate(
+    node,
+    { opacity: [1, 0], scale: [1, 1.035], y: [0, -14] },
+    { duration: 0.18, ease: exitEase },
+  )
+  return { duration: 180 }
 }
 
 export function exit(node: HTMLElement, kind: ExitKind = 'popover'): TransitionConfig {
