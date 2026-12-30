@@ -41,14 +41,83 @@
     addPin: () => void
   } = $props()
 
+  let floatEl = $state<HTMLDivElement | undefined>()
+  let liftEl = $state<HTMLDivElement | undefined>()
   let dockEl = $state<HTMLDivElement | undefined>()
   let innerEl = $state<HTMLDivElement | undefined>()
+  let addTubeEl = $state<HTMLDivElement | undefined>()
+  let searchActive = $state(false)
   let selecting = $derived(selection.length > 0)
+  let elevated = $derived(searchActive && !selecting)
   let mode = $derived<'search' | 'select'>(selecting ? 'select' : 'search')
   let lastMode = untrack(() => mode)
+  let lastElevated = untrack(() => elevated)
   let widthAnim: ReturnType<typeof animate> | null = null
   let innerAnim: ReturnType<typeof animate> | null = null
+  let liftAnim: ReturnType<typeof animate> | null = null
   let morphGen = 0
+  let liftGen = 0
+
+  function computeElevatedTransform(): { x: number; y: number } {
+    const parent = floatEl?.offsetParent instanceof HTMLElement ? floatEl.offsetParent : null
+    const mainH = parent?.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 900)
+    const dockH = liftEl?.offsetHeight || 48
+    const bottomOffset = typeof window !== 'undefined' && window.innerWidth <= 760 ? 14 : 18
+    const restCenterY = mainH - bottomOffset - dockH / 2
+    const activeCenterY = Math.max(84, mainH * 0.25)
+    const gap = floatEl ? parseFloat(getComputedStyle(floatEl).columnGap) || 10 : 10
+    const x = addTubeEl ? Math.round((addTubeEl.offsetWidth + gap) / 2) : 0
+    const y = Math.min(0, Math.round(activeCenterY - restCenterY))
+    return { x, y }
+  }
+
+  $effect(() => {
+    if (selecting) searchActive = false
+  })
+
+  $effect(() => {
+    const nextElevated = elevated
+    if (nextElevated === lastElevated) return
+    lastElevated = nextElevated
+    if (!liftEl) return
+    const gen = ++liftGen
+    liftAnim?.cancel()
+    const target = nextElevated ? computeElevatedTransform() : { x: 0, y: 0 }
+    if (isReducedMotion()) {
+      liftEl.style.transform = target.x || target.y ? `translate(${target.x}px, ${target.y}px)` : ''
+      return
+    }
+    const anim = animate(
+      liftEl,
+      { x: target.x, y: target.y },
+      nextElevated ? springs.spotlight : springs.spotlightDown,
+    )
+    liftAnim = anim
+    anim.finished
+      .then(() => {
+        if (gen === liftGen && !nextElevated && liftEl) {
+          liftEl.style.transform = ''
+        }
+      })
+      .catch(() => {})
+  })
+
+  $effect(() => {
+    const parent = floatEl?.offsetParent instanceof HTMLElement ? floatEl.offsetParent : null
+    if (!parent || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      if (!elevated || !liftEl) return
+      liftAnim?.cancel()
+      const target = computeElevatedTransform()
+      if (isReducedMotion()) {
+        liftEl.style.transform = target.x || target.y ? `translate(${target.x}px, ${target.y}px)` : ''
+      } else {
+        animate(liftEl, { x: target.x, y: target.y }, { duration: 0 })
+      }
+    })
+    ro.observe(parent)
+    return () => ro.disconnect()
+  })
 
   $effect.pre(() => {
     const nextMode = mode
@@ -86,98 +155,145 @@
   })
 </script>
 
-<div class="float">
-  <div
-    bind:this={dockEl}
-    class={['dock', { selecting }]}
-    role="toolbar"
-    aria-label={selecting ? 'Selection actions' : 'Search and add pins'}
-  >
-    <div class="dock-inner" bind:this={innerEl}>
-      {#if selecting}
-        <button class="icon" data-tip="Clear selection" aria-label="Clear selection" onclick={clearSelection}>
-          <X size={16} />
-        </button>
-        <span class="selected-count">{selection.length} selected</span>
-        <button class="icon all" data-tip="Select all" aria-label="Select all" disabled={pinsCount === 0} onclick={selectAll}>
-          <CheckCheck size={17} />
-        </button>
-        {#if scope === 'Trash'}
-          <button class="secondary" data-tip="Restore" onclick={restore}>
-            <Undo2 size={16} />Restore
+<div class={['search-aura', { visible: elevated }]} aria-hidden="true"></div>
+
+<div class="float" bind:this={floatEl}>
+  <div class="dock-lift" bind:this={liftEl}>
+    <div
+      bind:this={dockEl}
+      class={['dock', { selecting, elevated }]}
+      role="toolbar"
+      aria-label={selecting ? 'Selection actions' : 'Search pins'}
+    >
+      <div class="dock-inner" bind:this={innerEl}>
+        {#if selecting}
+          <button class="icon" data-tip="Clear selection" aria-label="Clear selection" onclick={clearSelection}>
+            <X size={16} />
           </button>
-        {:else}
-          <button class="secondary" data-tip="Add to collection" aria-label="Add to collection" onclick={addToCollections}>
-            <FolderPlus size={17} /><b>Add to collection</b>
+          <span class="selected-count">{selection.length} selected</span>
+          <button class="icon all" data-tip="Select all" aria-label="Select all" disabled={pinsCount === 0} onclick={selectAll}>
+            <CheckCheck size={17} />
           </button>
-          <button class="icon" data-tip="Tags" aria-label="Add tags" onclick={addTags}>
-            <Tags size={16} />
-          </button>
-          <button class="icon" data-tip={starred ? 'Unfavorite' : 'Favorite'} aria-label="Toggle favorites" onclick={toggleFavorites}>
-            <Star size={17} fill={starred ? 'currentColor' : 'none'} />
-          </button>
-        {/if}
-        <button class="icon" data-tip="Download" aria-label="Export selection" onclick={exportSelection}>
-          <Download size={16} />
-        </button>
-        <button
-          class="icon delete-btn"
-          data-tip={scope === 'Trash' ? 'Delete forever' : 'Delete'}
-          aria-label="Delete selected pins"
-          onclick={removeSelection}
-        >
-          <Trash2 size={16} />
-        </button>
-      {:else}
-        <label class="dock-search">
-          <Search size={15} />
-          <input
-            bind:this={search}
-            bind:value={query}
-            placeholder="Search"
-            aria-label="Search current view"
-          />
-          {#if query}
-            <button
-              type="button"
-              class="clear-btn"
-              data-tip="Clear"
-              aria-label="Clear search"
-              onclick={() => { query = ''; search?.focus() }}
-            >
-              <X size={13} />
+          {#if scope === 'Trash'}
+            <button class="secondary" data-tip="Restore" onclick={restore}>
+              <Undo2 size={16} />Restore
             </button>
           {:else}
-            <kbd>⌘ K</kbd>
+            <button class="secondary" data-tip="Add to collection" aria-label="Add to collection" onclick={addToCollections}>
+              <FolderPlus size={17} /><b>Add to collection</b>
+            </button>
+            <button class="icon" data-tip="Tags" aria-label="Add tags" onclick={addTags}>
+              <Tags size={16} />
+            </button>
+            <button class="icon" data-tip={starred ? 'Unfavorite' : 'Favorite'} aria-label="Toggle favorites" onclick={toggleFavorites}>
+              <Star size={17} fill={starred ? 'currentColor' : 'none'} />
+            </button>
           {/if}
-        </label>
-        {#if scope !== 'Trash'}
-          <button
-            type="button"
-            class="dock-add"
-            data-tip="Add pin"
-            aria-label="Add pin"
-            onclick={addPin}
-          >
-            <Plus size={18} strokeWidth={2.1} />
+          <button class="icon" data-tip="Download" aria-label="Export selection" onclick={exportSelection}>
+            <Download size={16} />
           </button>
+          <button
+            class="icon delete-btn"
+            data-tip={scope === 'Trash' ? 'Delete forever' : 'Delete'}
+            aria-label="Delete selected pins"
+            onclick={removeSelection}
+          >
+            <Trash2 size={16} />
+          </button>
+        {:else}
+          <label
+            class="dock-search"
+            onfocusin={() => (searchActive = true)}
+            onfocusout={e => {
+              if (!e.currentTarget.contains(e.relatedTarget instanceof Node ? e.relatedTarget : null)) {
+                searchActive = false
+              }
+            }}
+          >
+            <Search size={15} />
+            <input
+              bind:this={search}
+              bind:value={query}
+              placeholder="Search"
+              aria-label="Search current view"
+              onkeydown={e => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  e.currentTarget.blur()
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  query = ''
+                  e.currentTarget.blur()
+                }
+              }}
+            />
+            {#if query}
+              <button
+                type="button"
+                class="clear-btn"
+                data-tip="Clear"
+                aria-label="Clear search"
+                onpointerdown={e => e.preventDefault()}
+                onclick={() => { query = ''; search?.focus() }}
+              >
+                <X size={13} />
+              </button>
+            {:else}
+              <kbd>⌘ K</kbd>
+            {/if}
+          </label>
         {/if}
-      {/if}
+      </div>
     </div>
   </div>
+  {#if !selecting && scope !== 'Trash'}
+    <div class={['add-tube', { receded: elevated }]} bind:this={addTubeEl}>
+      <button
+        type="button"
+        class="add-pill"
+        data-tip="Add pin"
+        aria-label="Add pin"
+        onclick={addPin}
+      >
+        <span class="add-circle"><Plus size={16} strokeWidth={2.2} /></span>
+        <kbd>N</kbd>
+      </button>
+    </div>
+  {/if}
 </div>
 
 <style>
+  .search-aura {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 3;
+    opacity: 0;
+    background: radial-gradient(ellipse 72% 46% at 50% 24%, var(--backdrop), transparent 82%);
+    transition: opacity .28s ease;
+  }
+  .search-aura.visible {
+    opacity: 1;
+  }
   .float {
     position: absolute;
     z-index: 4;
-    left: 50%;
-    transform: translateX(-50%);
+    left: 0;
+    right: 0;
     bottom: 18px;
-    max-width: calc(100% - 16px);
+    padding-inline: 8px;
     display: flex;
     justify-content: center;
+    align-items: center;
+    gap: 10px;
     pointer-events: none;
+  }
+  .dock-lift {
+    max-width: 100%;
+    display: flex;
+    justify-content: center;
+    will-change: transform;
   }
   .dock {
     pointer-events: auto;
@@ -192,6 +308,11 @@
     overflow: hidden;
     max-width: 100%;
     will-change: width;
+    transition: box-shadow .28s ease, border-color .28s ease;
+  }
+  .dock.elevated {
+    box-shadow: 0 24px 64px rgb(0 0 0 / 0.26), 0 6px 20px rgb(0 0 0 / 0.14);
+    border-color: var(--line-strong);
   }
   .dock-inner {
     display: flex;
@@ -215,10 +336,12 @@
     border-radius: 22px;
     background: var(--panel);
     color: var(--muted);
-    transition: width .22s cubic-bezier(.22,.71,.25,1), background-color .16s, box-shadow .16s;
+    transition: width .32s cubic-bezier(.22, 1, .36, 1), height .32s cubic-bezier(.22, 1, .36, 1),
+      font-size .2s ease, background-color .16s, box-shadow .16s;
   }
-  .dock-search:focus-within {
-    width: 260px;
+  .dock.elevated .dock-search {
+    width: min(420px, calc(100vw - 120px));
+    height: 40px;
     background: var(--elevated);
     box-shadow: 0 0 0 2px var(--accent-ring), inset 0 0 0 1px var(--accent);
     color: var(--ink);
@@ -234,6 +357,9 @@
     border: 0;
     outline: 0;
     padding: 0;
+  }
+  .dock.elevated .dock-search input {
+    font-size: var(--text-md);
   }
   .dock-search input::placeholder { color: var(--muted) }
   kbd {
@@ -259,7 +385,38 @@
     transition: background-color .14s, color .14s;
   }
   .clear-btn:hover { background: var(--panel-hover); color: var(--ink) }
-  .dock-add {
+  .add-tube {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    padding: 6px;
+    background: var(--popover);
+    backdrop-filter: blur(24px) saturate(1.3);
+    border-radius: 30px;
+    box-shadow: var(--shadow);
+    border: 1px solid var(--popover-border);
+    flex: none;
+    transition: opacity .22s ease, transform .26s cubic-bezier(.22, 1, .36, 1);
+  }
+  .add-tube.receded {
+    opacity: 0;
+    transform: scale(0.86);
+    pointer-events: none;
+  }
+  .add-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 34px;
+    padding: 0 9px 0 0;
+    border-radius: 22px;
+    background: var(--panel);
+    color: var(--ink);
+    transition: background-color .16s, scale .14s;
+  }
+  .add-pill:hover { background: var(--panel-hover) }
+  .add-pill:active { scale: .95 }
+  .add-circle {
     display: grid;
     place-items: center;
     width: 34px;
@@ -268,10 +425,9 @@
     background: var(--primary-bg);
     color: var(--primary-ink);
     flex: none;
-    transition: background-color .16s, scale .14s;
+    transition: background-color .16s;
   }
-  .dock-add:hover { background: var(--primary-hover) }
-  .dock-add:active { scale: .94 }
+  .add-pill:hover .add-circle { background: var(--primary-hover) }
   .selected-count { padding-inline: 5px; font-variant-numeric: tabular-nums }
   .dock :global(.icon), .dock :global(.secondary) {
     border-radius: 20px;
@@ -288,19 +444,21 @@
   .dock b { font-weight: var(--weight-semibold) }
   @media (hover: none) {
     kbd { display: none }
+    .add-pill { padding: 0; background: transparent }
   }
   @media (max-width: 980px) {
     .dock b, .dock .all { display: none }
     .dock .secondary { padding-inline: 9px }
   }
   @media (max-width: 760px) {
-    .float { bottom: 14px }
-    .dock-inner { padding: 5px; gap: 4px; font-size: var(--text-sm) }
+    .float { bottom: 14px; gap: 8px }
+    .dock-inner, .add-tube { padding: 5px }
+    .dock-inner { gap: 4px; font-size: var(--text-sm) }
     .dock-search { width: min(230px, calc(100vw - 88px)); height: 34px }
-    .dock-search:focus-within { width: min(260px, calc(100vw - 88px)) }
+    .dock.elevated .dock-search { width: min(308px, calc(100vw - 82px)); height: 38px }
     .dock :global(.icon) { width: 31px; min-width: 31px; height: 31px }
   }
   @media (forced-colors: active) {
-    .dock { border: 1px solid ButtonBorder }
+    .dock, .add-tube { border: 1px solid ButtonBorder }
   }
 </style>
