@@ -1,110 +1,149 @@
-<script>
+<script lang="ts">
   import { onMount, tick } from 'svelte'
+  import type { Component } from 'svelte'
   import {
-    Ellipsis, Plus, SlidersHorizontal, PanelLeft, Search, X, Trash2, Undo2, Star, Tags, FolderPlus,
-    Download, CheckCheck, Inbox, SearchX, Pencil, Menu,
-  } from '../lib/icons.js'
+    Ellipsis, Plus, SlidersHorizontal, PanelLeft, X, Trash2,
+    Inbox, SearchX, Pencil, Menu, Link2Off, GalleryVerticalEnd, Rows2, List, LayoutDashboard,
+  } from '../lib/icons.ts'
   import '@fontsource-variable/instrument-sans'
   import './app.css'
   import Sidebar from '../lib/Sidebar.svelte'
   import Gallery from '../lib/Gallery.svelte'
-  import GithubThumbnails from '../lib/GithubThumbnails.svelte'
-  import { setGithubStyle } from '../lib/github.js'
   import Options from '../lib/Options.svelte'
   import Inspector from '../lib/Inspector.svelte'
   import Preview from '../lib/Preview.svelte'
   import Dialog from '../lib/Dialog.svelte'
   import Editor from '../lib/Editor.svelte'
-  import { appear } from '../lib/motion.js'
-  import { examples } from '../lib/examples.js'
-  import { defaults, findPins, inScope, loadLibrary, storageKey, withPreview } from '../lib/library.js'
+  import Dock from '../lib/Dock.svelte'
+  import Tooltip from '../lib/Tooltip.svelte'
+  import { appear, exit, findPinRect, glideX } from '../lib/motion.ts'
+  import type { RectSnapshot } from '../lib/motion.ts'
+  import { examples } from '../lib/examples.ts'
+  import {
+    defaults, findPins, inScope, isPinUnavailable, loadLibrary, parseTags, storageKey, withPreview,
+  } from '../lib/library.ts'
+  import type { CapturedItem, EditorTask, Filters, Library, Pin, PreviewMetadata, Settings, ThemeId, ViewMode, WebhookConfig } from '../lib/types.ts'
 
-  let library = $state.raw({ pins: [], collections: [], settings: defaults })
+  let library = $state.raw<Library>({ pins: [], collections: [], settings: defaults })
+  let dmConfig = $state<WebhookConfig>({
+    configured: false,
+    oauthConfigured: false,
+    hasVerifyToken: false,
+    hasAppSecret: false,
+    hasAccessToken: false,
+    autoReply: false,
+    account: { connected: false },
+  })
   let ready = $state(false)
   let failure = $state('')
   let scope = $state('All pins')
   let query = $state('')
-  let filters = $state({})
+  let filters = $state<Filters>({})
   let menu = $state('')
-  let thumbnailFor = $state('')
-  let task = $state.raw(null)
-  let selected = $state([])
+  let task = $state.raw<EditorTask | null>(null)
+  let selected = $state<string[]>([])
   let details = $state('')
   let lightbox = $state('')
-  let pending = $state([])
+  let pending = $state<string[]>([])
   let collapsed = $state(false)
   let mobile = $state(false)
   let drawer = $state(false)
-  let searching = $state(false)
-  let search = $state()
-  let compactSearch = $state()
-  let viewport = $state()
+  let search = $state<HTMLInputElement | undefined>()
+  let viewport = $state<HTMLDivElement | undefined>()
   let toast = $state('')
-  let timer
-  let anchor
-  let area = $derived(library.collections.find(group => group.id === scope))
+  let scrolled = $state(false)
+  let previewTheme = $state<ThemeId | null>(null)
+  let previewOrigin = $state<RectSnapshot | null>(null)
+  let segGroup = $state<HTMLDivElement | undefined>()
+  let segPill = $state<HTMLSpanElement | undefined>()
+  let segMounted = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let anchor: Element | null = null
+  let activeTheme = $derived<ThemeId>(previewTheme ?? library.settings.theme)
+  const viewModes: [ViewMode, Component<{ size?: number }>][] = [
+    ['Cards', GalleryVerticalEnd],
+    ['List', Rows2],
+    ['Timeline', List],
+    ['Canvas', LayoutDashboard],
+  ]
+  let area = $derived(library.collections.find((group) => group.id === scope))
   let heading = $derived(area?.name || scope)
-  let active = $derived(Object.entries(filters).filter(([, value]) => value))
-  let pins = $derived(findPins(library, scope, filters, query))
-  let current = $derived(library.pins.find(p => p.id === details))
-  let expanded = $derived(library.pins.find(p => p.id === lightbox))
-  let index = $derived(pins.findIndex(p => p.id === lightbox))
-  let selection = $derived(pins.filter(p => selected.includes(p.id)))
-  let starred = $derived(selection.every(p => p.favorite))
+  let active = $derived(
+    (Object.entries(filters) as [keyof Filters, string | undefined][]).filter(
+      (entry): entry is [keyof Filters, string] => Boolean(entry[1]),
+    ),
+  )
+  let pins = $derived(findPins(library, scope, filters, query, undefined, pending))
+  let expiredCount = $derived(library.pins.filter((p) => !p.deleted && isPinUnavailable(p)).length)
+  let hiddenInScope = $derived(
+    scope === 'Trash' || library.settings.expired
+      ? 0
+      : library.pins.filter((p) => inScope(p, scope) && !pending.includes(p.id) && isPinUnavailable(p)).length,
+  )
+  let current = $derived(library.pins.find((p) => p.id === details))
+  let expanded = $derived(library.pins.find((p) => p.id === lightbox))
+  let index = $derived(pins.findIndex((p) => p.id === lightbox))
+  let selection = $derived(pins.filter((p) => selected.includes(p.id)))
+  let starred = $derived(selection.every((p) => p.favorite))
   let rail = $derived(mobile ? drawer : !collapsed)
-  let githubPins = $derived(pins.filter(p => p.source === 'GitHub' && !p.deleted))
-  let thumbnailPin = $derived.by(() => {
-    if (!thumbnailFor) return
-    if (thumbnailFor === 'all') return githubPins.find(p => p.type === 'Repository') || githubPins[0]
-    if (current?.id === thumbnailFor && current.source === 'GitHub' && !current.deleted) return current
-    return githubPins.find(p => p.id === thumbnailFor)
-  })
-  let pickerOpen = $derived(!!thumbnailPin && !drawer && !selection.length && !task)
-  let activeStyle = $derived.by(() => {
-    const style = thumbnailPin?.githubStyle || 'Overview'
-    if (thumbnailFor === 'all' && githubPins.some(p => (p.githubStyle || 'Overview') !== style)) return ''
-    return style
-  })
 
   onMount(() => {
     const media = matchMedia('(max-width: 760px)')
-    const resize = () => { mobile = media.matches; drawer = false }
+    const resize = (): void => {
+      mobile = media.matches
+      drawer = false
+    }
     resize()
     media.addEventListener('change', resize)
     try {
       const initial = loadLibrary(localStorage, examples)
-      if (!initial.githubPickerSeen && initial.pins.some(p => p.source === 'GitHub' && !p.deleted)) {
-        thumbnailFor = 'all'
-        initial.githubPickerSeen = true
-      }
       const encoded = JSON.stringify(initial)
       if (localStorage.getItem(storageKey) !== encoded) localStorage.setItem(storageKey, encoded)
       library = initial
       ready = true
+      const params = new URLSearchParams(location.search)
+      const igConnected = params.get('ig_connected')
+      const igError = params.get('ig_error')
+      if (igConnected || igError) {
+        if (igConnected) notify(igConnected === '1' ? 'Connected Instagram account' : `Connected @${igConnected}`)
+        else if (igError) notify(igError)
+        params.delete('ig_connected')
+        params.delete('ig_error')
+        const nextUrl = location.pathname + (params.size ? `?${params.toString()}` : '') + location.hash
+        history.replaceState(null, '', nextUrl)
+      }
     } catch {
       failure = 'Could not load this library. Check browser storage permissions and available space. Existing data was left untouched.'
     }
-    return () => { clearTimeout(timer); media.removeEventListener('change', resize) }
+    return () => {
+      clearTimeout(timer)
+      media.removeEventListener('change', resize)
+    }
   })
 
-  function sync(event) {
+  function sync(event: StorageEvent): void {
     if (event.key !== storageKey || !event.newValue) return
     try {
       library = loadLibrary(localStorage, examples)
       selected = []
       if (!current) details = ''
       if (!expanded) lightbox = ''
-      if (task) { task = null; notify('Library updated in another tab') }
-    } catch { notify('Could not read the other tab’s changes') }
+      if (task) {
+        task = null
+        notify('Library updated in another tab')
+      }
+    } catch {
+      notify('Could not read the other tab’s changes')
+    }
   }
 
-  function notify(text) {
+  function notify(text: string): void {
     clearTimeout(timer)
     toast = text
-    timer = setTimeout(() => toast = '', 2600)
+    timer = setTimeout(() => (toast = ''), 2600)
   }
 
-  function persist(next) {
+  function persist(next: Library): boolean {
     try {
       localStorage.setItem(storageKey, JSON.stringify(next))
       library = next
@@ -115,128 +154,263 @@
     }
   }
 
-  function change(ids, patch) {
+  function change(ids: string[], patch: Partial<Pin>): void {
     const targets = new Set(ids)
-    const next = library.pins.map(p => targets.has(p.id) ? { ...p, ...patch } : p)
+    const next = library.pins.map((p) => (targets.has(p.id) ? { ...p, ...patch } : p))
     if (!persist({ ...library, pins: next })) return
     if (patch.deleted !== undefined || (scope === 'Favorites' && !patch.favorite && 'favorite' in patch)) {
-      selected = selected.filter(id => !targets.has(id))
-      if (targets.has(thumbnailFor)) thumbnailFor = ''
+      selected = selected.filter((id) => !targets.has(id))
       if (targets.has(details)) details = ''
     }
     if (patch.deleted !== undefined) notify(patch.deleted ? 'Moved to Trash' : 'Restored to library')
   }
 
-  function chooseThumbnail(style, all) {
-    const next = setGithubStyle(library, style, all ? undefined : thumbnailPin.id)
-    if (persist(next) && all && thumbnailFor !== 'all') notify('Applied to all GitHub pins')
+  function markUnavailable(pin: Pin): void {
+    if (pin.sample || pin.invalid || pending.includes(pin.id)) return
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return
+    const next = library.pins.map((p) => (p.id === pin.id ? { ...p, invalid: true } : p))
+    if (!persist({ ...library, pins: next })) return
+    if (!library.settings.expired) {
+      selected = selected.filter((id) => id !== pin.id)
+    }
   }
 
-  function showThumbnails(id) {
-    menu = ''
-    selected = []
-    thumbnailFor = id
-  }
-
-  function navigate(next) {
+  function navigate(next: string): void {
     scope = next
     filters = {}
     query = menu = details = ''
     selected = []
-    thumbnailFor = next === 'GitHub' ? 'all' : ''
-    drawer = searching = false
+    drawer = false
+    scrolled = false
     viewport?.scrollTo(0, 0)
   }
-  function filterTag(tag) {
+  function filterTag(tag: string): void {
     navigate('All pins')
     filters = { tag }
   }
-  function inspect(pin) {
+  function inspect(pin: Pin): void {
     anchor = document.activeElement
     details = pin.id
-    thumbnailFor = pin.source === 'GitHub' && !pin.deleted ? pin.id : ''
     menu = ''
     selected = []
   }
-  function closeDetails() {
+  function closeDetails(): void {
     details = ''
-    thumbnailFor = ''
-    if (anchor?.isConnected) anchor.focus({ preventScroll: true })
+    if (anchor instanceof HTMLElement && anchor.isConnected) anchor.focus({ preventScroll: true })
   }
-  function select(pin, range = false) {
+  function select(pin: Pin, range = false): void {
     details = ''
-    thumbnailFor = ''
-    const start = pins.findIndex(p => p.id === selected.at(-1))
+    const start = pins.findIndex((p) => p.id === selected.at(-1))
     if (range && start >= 0) {
       const end = pins.indexOf(pin)
-      const ids = pins.slice(Math.min(start, end), Math.max(start, end) + 1).map(p => p.id)
+      const ids = pins.slice(Math.min(start, end), Math.max(start, end) + 1).map((p) => p.id)
       selected = [...new Set([...selected, ...ids])]
     } else {
-      selected = selected.includes(pin.id) ? selected.filter(id => id !== pin.id) : [...selected, pin.id]
+      selected = selected.includes(pin.id) ? selected.filter((id) => id !== pin.id) : [...selected, pin.id]
     }
   }
 
-  function modal(next) {
+  function modal(next: EditorTask): void {
     menu = ''
     drawer = false
     task = next
   }
-  const edit = pin => modal({ kind: 'pin', pin })
-  const confirm = (title, body, label, action) => modal({ kind: 'confirm', title, body, label, action })
-  const preview = pin => { lightbox = pin.id }
-  const update = patch => persist({ ...library, settings: { ...library.settings, ...patch } })
-  const toggleMenu = key => menu = menu === key ? '' : key
-  const toggle = () => { if (mobile) drawer = !drawer; else collapsed = !collapsed }
-
-  function remove(ids) {
-    if (scope !== 'Trash') { change(ids, { deleted: true }); return }
-    confirm(`Permanently delete ${ids.length === 1 ? 'this pin' : `${ids.length} pins`}?`,
-      'This cannot be undone.', 'Delete permanently', () =>
-        persist({ ...library, pins: library.pins.filter(p => !ids.includes(p.id)) }))
+  const edit = (pin?: Pin): void => modal({ kind: 'pin', pin })
+  const confirm = (title: string, body: string, label: string, action: () => boolean): void =>
+    modal({ kind: 'confirm', title, body, label, action })
+  const preview = (pin: Pin, origin?: RectSnapshot | null): void => {
+    previewOrigin = origin ?? findPinRect(pin.id)
+    lightbox = pin.id
   }
-  function done(message, pin, changed) {
-    const adding = task.kind === 'pin' && !task.pin
+  const update = (patch: Partial<Settings>): boolean => persist({ ...library, settings: { ...library.settings, ...patch } })
+  function syncSegPill(instant = false): void {
+    if (!segGroup || !segPill) return
+    const activeBtn = segGroup.querySelector<HTMLButtonElement>('[aria-checked="true"]')
+    if (!activeBtn) return
+    glideX(segPill, activeBtn.offsetLeft, activeBtn.offsetWidth, instant)
+  }
+  function cycleView(event: KeyboardEvent, index: number): void {
+    let next = index
+    if (event.key === 'ArrowRight') next = (index + 1) % viewModes.length
+    else if (event.key === 'ArrowLeft') next = (index - 1 + viewModes.length) % viewModes.length
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = viewModes.length - 1
+    else return
+    event.preventDefault()
+    const [mode] = viewModes[next]
+    update({ view: mode })
+    tick().then(() => {
+      segGroup?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus()
+    })
+  }
+  const toggleMenu = (key: string): void => {
+    menu = menu === key ? '' : key
+  }
+  const toggle = (): void => {
+    if (mobile) drawer = !drawer
+    else collapsed = !collapsed
+  }
+
+  function remove(ids: string[]): void {
+    if (scope !== 'Trash') {
+      change(ids, { deleted: true })
+      return
+    }
+    confirm(
+      `Permanently delete ${ids.length === 1 ? 'this pin' : `${ids.length} pins`}?`,
+      'This cannot be undone.',
+      'Delete permanently',
+      () => persist({ ...library, pins: library.pins.filter((p) => !ids.includes(p.id)) }),
+    )
+  }
+  function done(message: string, pin?: Pin, changed?: boolean): void {
+    const adding = task?.kind === 'pin' && !task.pin
     task = null
     selected = []
-    if (adding) navigate(inScope(pin, scope) ? scope : 'All pins')
-    if (pin && changed) {
-      thumbnailFor = pin.source === 'GitHub' ? pin.id : ''
-      enrich(pin)
-    }
+    if (adding && pin) navigate(inScope(pin, scope) ? scope : 'All pins')
+    if (pin && changed) enrich(pin)
     notify(message)
   }
-  async function enrich(pin) {
+  async function enrich(pin: Pin): Promise<void> {
     pending = [...pending, pin.id]
-    let data = {}
+    let data: PreviewMetadata = {}
     try {
       const response = await fetch('/api/preview', {
-        method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: pin.url, signal: AbortSignal.timeout(9000),
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: pin.url,
+        signal: AbortSignal.timeout(9000),
       })
-      if (response.ok) data = await response.json()
-    } catch { /* Local link and fallback title are already saved. */ }
-    pending = pending.filter(id => id !== pin.id)
-    persist({ ...library, pins: library.pins.map(p => withPreview(p, pin, data)) })
+      if (response.ok) data = (await response.json()) as PreviewMetadata
+    } catch {
+      /* Local link and fallback title are already saved. */
+    }
+    pending = pending.filter((id) => id !== pin.id)
+    const nextPins = library.pins.map((p) => withPreview(p, pin, data))
+    if (!persist({ ...library, pins: nextPins })) return
+    const updated = nextPins.find((p) => p.id === pin.id)
+    if (updated && !library.settings.expired && scope !== 'Trash' && isPinUnavailable(updated)) {
+      selected = selected.filter((id) => id !== pin.id)
+      if (details === pin.id) details = ''
+      notify('Expired or invalid link hidden — toggle Expired links in menu to view')
+    }
   }
-  function download(data) {
+  async function importCaptured(items: CapturedItem[]): Promise<void> {
+    if (!Array.isArray(items) || !items.length) return
+    const ids = items.map((item) => item.id).filter(Boolean)
+    const collectionId = library.collections.some((c) => c.id === library.settings.dmCollection)
+      ? library.settings.dmCollection
+      : ''
+    const defaultTags = parseTags(library.settings.dmTag || '')
+    const existingKeys = new Set(library.pins.filter((p) => !p.sample).map((p) => p.key))
+    const added: Pin[] = []
+
+    for (const item of items) {
+      if (!item?.url || !item?.key || existingKeys.has(item.key)) continue
+      existingKeys.add(item.key)
+      added.push({
+        id: crypto.randomUUID(),
+        url: item.url,
+        source: item.source,
+        type: item.type,
+        title: item.title,
+        key: item.key,
+        ...(item.description && { description: item.description }),
+        ...(item.image && { image: item.image }),
+        ...(item.repository && { repository: item.repository }),
+        ...(item.limited && { limited: true }),
+        ...(item.sender && { sender: item.sender }),
+        capturedFrom: 'instagram-dm',
+        note: item.note || '',
+        favorite: false,
+        tags: defaultTags,
+        collections: collectionId ? [collectionId] : [],
+        date: item.receivedAt || Date.now(),
+        sample: false,
+      })
+    }
+
+    if (added.length) {
+      const addedKeys = new Set(added.map((p) => p.key))
+      const others = library.pins.filter((p) => !p.sample || !addedKeys.has(p.key))
+      if (persist({ ...library, pins: [...added, ...others] })) {
+        notify(
+          added.length === 1
+            ? `Captured from DM: ${added[0].title}`
+            : `Captured ${added.length} pins from Instagram DMs`,
+        )
+        for (const pin of added) {
+          if (!pin.image && pin.source !== 'GitHub') enrich(pin)
+        }
+      }
+    }
+
+    if (ids.length) {
+      fetch('/api/instagram/inbox', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'ack', ids }),
+      }).catch(() => {})
+    }
+  }
+  async function syncInstagramInbox(): Promise<void> {
+    try {
+      const response = await fetch('/api/instagram/inbox')
+      if (!response.ok) return
+      const data = (await response.json()) as { items?: CapturedItem[]; config?: WebhookConfig }
+      if (data?.config) dmConfig = data.config
+      if (library.settings.dmAutoCapture && data?.items?.length) {
+        await importCaptured(data.items)
+      }
+    } catch {
+      /* Offline or inbox endpoint unavailable. */
+    }
+  }
+  $effect(() => {
+    if (!ready) return
+    syncInstagramInbox()
+  })
+  $effect(() => {
+    if (!ready || !library.settings.dmAutoCapture || typeof EventSource === 'undefined') return
+    const stream = new EventSource('/api/instagram/stream')
+    const handle = (event: MessageEvent<string>): void => {
+      try {
+        const items = JSON.parse(event.data) as CapturedItem[]
+        importCaptured(items)
+      } catch {
+        /* Ignore malformed event payloads. */
+      }
+    }
+    stream.addEventListener('sync', handle)
+    stream.addEventListener('captured', handle)
+    return () => {
+      stream.removeEventListener('sync', handle)
+      stream.removeEventListener('captured', handle)
+      stream.close()
+    }
+  })
+  function download(data: Library | Pin[]): void {
     const a = document.createElement('a')
-    const json = Array.isArray(data) ? {
-      pins: data, collections: library.collections.filter(c => data.some(p => p.collections.includes(c.id))),
-    } : data
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(json, null, 2)], { type: 'application/json' }))
+    const payload = Array.isArray(data)
+      ? {
+          pins: data,
+          collections: library.collections.filter((c) => data.some((p) => p.collections.includes(c.id))),
+        }
+      : data
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }))
     a.download = `starlight-${Array.isArray(data) ? 'pins' : 'library'}.json`
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   }
-  async function focusSearch() {
+  async function focusSearch(): Promise<void> {
     menu = ''
     drawer = false
-    if (collapsed || mobile) searching = true
+    if (selected.length) selected = []
     await tick()
-    const input = (mobile || collapsed) ? compactSearch : search
-    input?.focus()
-    input?.select()
+    search?.focus()
+    search?.select()
   }
-  function keydown(event) {
+  function keydown(event: KeyboardEvent): void {
     if (!ready || task) return
     const key = event.key
     if (lightbox) {
@@ -244,26 +418,30 @@
       if (key === 'ArrowRight' && index >= 0 && index < pins.length - 1) preview(pins[index + 1])
       return
     }
+    const target = event.target instanceof Element ? event.target : null
     if ((event.metaKey || event.ctrlKey) && key.toLowerCase() === 'k') {
       event.preventDefault()
       focusSearch()
     } else if (key === 'Escape') {
       if (menu) menu = ''
       else if (drawer) drawer = false
-      else if (pickerOpen) thumbnailFor = ''
       else if (details) closeDetails()
       else if (selected.length) selected = []
-      else { query = ''; searching = false; filters = {} }
-    } else if (!event.target.closest('input, textarea, select')) {
+      else {
+        query = ''
+        filters = {}
+      }
+    } else if (!target?.closest('input, textarea, select')) {
       if ((event.metaKey || event.ctrlKey) && key.toLowerCase() === 'a') {
         event.preventDefault()
         details = ''
-        selected = pins.map(p => p.id)
+        selected = pins.map((p) => p.id)
       } else if (key === 'Delete' && selection.length) remove(selected)
     }
   }
-  function paste(event) {
-    if (task || lightbox || event.target.closest('input, textarea, select')) return
+  function paste(event: ClipboardEvent): void {
+    const target = event.target instanceof Element ? event.target : null
+    if (task || lightbox || target?.closest('input, textarea, select')) return
     const url = event.clipboardData?.getData('text/plain').trim()
     if (url && /^(https?:\/\/|www\.)/i.test(url)) modal({ kind: 'pin', url })
   }
@@ -274,55 +452,76 @@
     details = ''
     viewport?.scrollTo(0, 0)
   })
+  $effect(() => {
+    if (typeof document !== 'undefined') document.documentElement.dataset.theme = activeTheme
+  })
+  $effect(() => {
+    if (menu !== 'view') previewTheme = null
+  })
+  $effect(() => {
+    library.settings.view
+    segGroup
+    segPill
+    tick().then(() => {
+      syncSegPill(!segMounted)
+      segMounted = true
+    })
+  })
 </script>
 
 <svelte:head><title>{heading} · Starlight</title></svelte:head>
-<svelte:window onkeydown={keydown} onpaste={paste} onstorage={sync}
-  onpointerdown={e => { if (menu && !e.target.closest('.tools')) menu = '' }} />
+<svelte:window onkeydown={keydown} onpaste={paste} onstorage={sync} onresize={() => syncSegPill(true)}
+  onpointerdown={e => { if (menu && !(e.target instanceof Element && e.target.closest('.tools'))) menu = '' }} />
 
 {#if failure}
   <div class="empty" role="alert">{failure}</div>
 {:else if ready}
-  <div class={['app', { compact: !rail, inspecting: !!current, picking: pickerOpen }]}>
+  <div class={['app', { compact: !rail, inspecting: !!current }]}>
     {#if rail}
-      {#if mobile}<button class="shade" aria-label="Close sidebar" onclick={toggle}></button>{/if}
-      <Sidebar {library} {scope} {navigate} {toggle} {modal} bind:query bind:search />
+      {#if mobile}<button class="shade" aria-label="Close sidebar" onclick={toggle} out:exit|global={'shade'}></button>{/if}
+      <Sidebar {library} {scope} {navigate} {toggle} {modal} />
     {/if}
-    <main style:background={['Cards', 'Canvas'].includes(library.settings.view) && pins.length ? library.settings.background : 'white'}>
-      <header class="bar">
+    <main>
+      <header class={['bar', { scrolled }]}>
         {#if !rail}
-          <button class="icon" aria-label="Show sidebar" onclick={toggle}>
+          <button class="icon" data-tip="Show sidebar" aria-label="Show sidebar" onclick={toggle}>
             {#if mobile}<Menu size={19} />{:else}<PanelLeft size={17} />{/if}
           </button>
         {/if}
-        {#if (mobile || collapsed) && (searching || query)}
-          <input class="compact-search" bind:this={compactSearch} bind:value={query} placeholder="Search" aria-label="Search current view" />
-          <button class="icon" aria-label="Close search" onclick={() => { searching = false; query = '' }}><X size={16} /></button>
-        {:else}
-          <h1>{heading}</h1>
-          <span class="count" aria-live="polite">{pins.length}</span>
-          {#if area}
-            <button class="icon" aria-label="Edit collection" onclick={() => modal({ kind:'collection', group:area })}><Pencil size={14} /></button>
-          {/if}
+        <h1>{heading}</h1>
+        <span class="count" aria-live="polite">{pins.length}</span>
+        {#if area}
+          <button class="icon" data-tip="Edit collection" aria-label="Edit collection" onclick={() => modal({ kind:'collection', group:area })}><Pencil size={14} /></button>
+        {/if}
+        {#if !mobile}
+          <div class="segmented" role="radiogroup" aria-label="View mode" bind:this={segGroup}>
+            <span class="seg-pill" bind:this={segPill} aria-hidden="true"></span>
+            {#each viewModes as [mode, Icon], i (mode)}
+              <button type="button" role="radio" aria-checked={library.settings.view === mode}
+                tabindex={library.settings.view === mode ? 0 : -1}
+                onclick={() => update({ view: mode })}
+                onkeydown={e => cycleView(e, i)}>
+                <Icon size={14} /><span>{mode}</span>
+              </button>
+            {/each}
+          </div>
         {/if}
         <div class="tools">
-          {#if (mobile || collapsed) && !(searching || query)}
-            <button class="icon" aria-label="Search" onclick={focusSearch}><Search size={17} /></button>
-          {/if}
-          <button class="icon" title="Filter pins" aria-label="Filter pins" aria-expanded={menu === 'filter'}
-            onclick={() => toggleMenu('filter')}><SlidersHorizontal size={16} /></button>
-          <button class="icon" title="View options" aria-label="View options" aria-expanded={menu === 'view'}
+          <button class={['icon filter-btn', { 'active-filter': active.length > 0 }]} data-tip="Filter" aria-label="Filter pins"
+            aria-expanded={menu === 'filter'} onclick={() => toggleMenu('filter')}>
+            <SlidersHorizontal size={16} />
+            {#if active.length > 0}<span class="filter-badge" aria-hidden="true">{active.length}</span>{/if}
+          </button>
+          <button class="icon" data-tip="View options" aria-label="View options" aria-expanded={menu === 'view'}
             onclick={() => toggleMenu('view')}><Ellipsis size={18} /></button>
           {#if scope === 'Trash'}
-            <button class="icon" title="Empty trash" aria-label="Empty trash" disabled={!pins.length}
+            <button class="icon delete-btn" data-tip="Empty trash" aria-label="Empty trash" disabled={!pins.length}
               onclick={() => remove(pins.map(p => p.id))}><Trash2 size={16} /></button>
-          {:else}
-            <button class="icon create" aria-label="Add pin" title="Add pin" onclick={() => edit()}><Plus size={19} /></button>
           {/if}
           {#if menu}
             {#key menu}
-              <Options {menu} settings={library.settings} {update} pins={library.pins} {scope} bind:filters
-                thumbnails={githubPins.length ? () => showThumbnails(current?.source === 'GitHub' ? details : 'all') : null}
+              <Options {menu} settings={library.settings} {update} pins={library.pins} {scope} {expiredCount}
+                previewTheme={(t) => (previewTheme = t)} bind:filters
                 resetCanvas={() => change(library.pins.map(p => p.id), { position: undefined })} />
             {/key}
           {/if}
@@ -335,9 +534,9 @@
           {/each}
         </div>
       {/if}
-      <div class="viewport" bind:this={viewport}>
+      <div class="viewport" bind:this={viewport} onscroll={e => (scrolled = e.currentTarget.scrollTop > 4)}>
         {#if pins.length}
-          <Gallery {pins} settings={library.settings} current={details} {selected} {pending} {select} {inspect} {preview} {change} />
+          <Gallery {pins} {scope} settings={library.settings} current={details} {selected} {pending} {select} {inspect} {preview} {change} unavailable={markUnavailable} />
         {:else}
           <div class="empty">
             {#if query || active.length}
@@ -345,6 +544,10 @@
               <button class="secondary" onclick={() => navigate(scope)}>Clear search and filters</button>
             {:else if scope === 'Trash'}
               <Trash2 size={32} /><h2>Trash is empty</h2>
+            {:else if hiddenInScope > 0}
+              <Link2Off size={32} />
+              <h2>{hiddenInScope === 1 ? '1 expired or invalid link hidden' : `${hiddenInScope} expired or invalid links hidden`}</h2>
+              <button class="secondary" onclick={() => update({ expired: true })}>Show expired links</button>
             {:else}
               <Inbox size={32} /><h2>{scope === 'Favorites' ? 'No favorites yet' : 'No pins here yet'}</h2>
               {#if scope === 'Favorites'}<p>Star a pin to find it here.</p>
@@ -353,41 +556,33 @@
           </div>
         {/if}
       </div>
-      {#if pickerOpen}
-        <GithubThumbnails pin={thumbnailPin} all={thumbnailFor === 'all'} active={activeStyle}
-          choose={chooseThumbnail} close={() => thumbnailFor = ''} />
-      {:else if selection.length}
-        <div class="float">
-          <div class="selection" {@attach appear('toolbar')}>
-            <button class="icon" title="Clear selection" aria-label="Clear selection" onclick={() => selected = []}><X size={16} /></button>
-            <span>{selection.length} selected</span>
-            <button class="icon all" title="Select all" aria-label="Select all" onclick={() => selected = pins.map(p => p.id)}><CheckCheck size={17} /></button>
-            {#if scope === 'Trash'}
-              <button class="secondary" onclick={() => change(selected, { deleted:false })}><Undo2 size={16} />Restore</button>
-            {:else}
-              <button class="secondary" title="Add to collections" aria-label="Add to collections" onclick={() => modal({ kind: 'groups', ids: selected })}>
-                <FolderPlus size={17} /><b>Add to collection</b>
-              </button>
-              <button class="icon" title="Add tags" aria-label="Add tags" onclick={() => modal({ kind:'tags', ids:selected })}><Tags size={16} /></button>
-              <button class="icon" title="Toggle favorites" aria-label="Toggle favorites" onclick={() => change(selected, { favorite:!starred })}>
-                <Star size={17} fill={starred ? 'currentColor' : 'none'} />
-              </button>
-            {/if}
-            <button class="icon" aria-label="Export selection" title="Export as JSON" onclick={() => download(selection)}><Download size={16} /></button>
-            <button class="icon" title={scope === 'Trash' ? 'Delete forever' : 'Move to trash'} aria-label="Delete selected pins" onclick={() => remove(selected)}><Trash2 size={16} /></button>
-          </div>
-        </div>
-      {/if}
+      <Dock
+        bind:query
+        bind:search
+        {selection}
+        {scope}
+        {starred}
+        pinsCount={pins.length}
+        clearSelection={() => (selected = [])}
+        selectAll={() => (selected = pins.map((p) => p.id))}
+        restore={() => change(selected, { deleted: false })}
+        addToCollections={() => modal({ kind: 'groups', ids: selected })}
+        addTags={() => modal({ kind: 'tags', ids: selected })}
+        toggleFavorites={() => change(selected, { favorite: !starred })}
+        exportSelection={() => download(selection)}
+        removeSelection={() => remove(selected)}
+        addPin={() => edit()}
+      />
     </main>
     {#if current}
-      <button class="shade detail-shade" aria-label="Dismiss inspector" onclick={closeDetails}></button>
+      <button class="shade detail-shade" aria-label="Dismiss inspector" onclick={closeDetails} out:exit|global={'shade'}></button>
       <Inspector pin={current} {library} {inspect} close={closeDetails} {preview} {edit} {change} {remove}
-        thumbnails={() => showThumbnails(current.id)}
+        refresh={enrich}
         {modal} {download} {notify} {navigate} {filterTag} pending={pending.includes(details)} />
     {/if}
   </div>
   {#if expanded}
-    <Preview pin={expanded} close={() => lightbox = ''}
+    <Preview pin={expanded} origin={previewOrigin} close={() => lightbox = ''}
       previous={index > 0 ? () => preview(pins[index - 1]) : null}
       next={index >= 0 && index < pins.length - 1 ? () => preview(pins[index + 1]) : null} />
   {/if}
@@ -398,7 +593,7 @@
         <button class="secondary" onclick={() => task = null}>Cancel</button>
         <button class="primary destructive" onclick={() => {
           const removingGroup = !!area
-          if (!task.action()) return
+          if (task?.kind !== 'confirm' || !task.action()) return
           if (removingGroup && !area) navigate('All pins')
           task = null
           selected = []
@@ -407,7 +602,8 @@
       </div>
     </Dialog>
   {:else if task}
-    <Editor {task} {library} {scope} {persist} {done} {download} {confirm} close={() => task = null} />
+    <Editor {task} {library} {scope} {persist} {done} {download} {confirm} {update} {dmConfig} {notify} refreshConfig={syncInstagramInbox} close={() => task = null} />
   {/if}
-  {#if toast}<div class="toast" role="status"><span {@attach appear('toolbar')}>{toast}</span></div>{/if}
+  {#if toast}<div class="toast" role="status"><span {@attach appear('toast')} out:exit|global={'toast'}>{toast}</span></div>{/if}
+  <Tooltip />
 {/if}
