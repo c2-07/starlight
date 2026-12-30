@@ -434,6 +434,7 @@ svg.lucide { stroke-width: 1.7 }
 .app { height: 100dvh; display: flex; padding: 8px; width: 100%; position: relative; overflow: clip }
 .rail-spacer { flex: none; height: 100%; width: 0; pointer-events: none; transition: width .24s cubic-bezier(.22, 1, .36, 1) }
 .rail-spacer.docked { width: calc(var(--rail) - 8px) }
+.edge-trigger { position: absolute; left: 0; top: 0; bottom: 0; width: 20px; z-index: 5; background: transparent }
 main { background: var(--canvas); box-shadow: var(--surface); border-radius: var(--radius); display: flex;
   flex-direction: column; flex: 1; min-width: 0; position: relative; overflow: hidden; z-index: 1;
   transition: background-color .18s ease, color .18s ease, border-color .18s ease }

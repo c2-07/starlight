@@ -2,12 +2,13 @@
   import { onMount, tick } from 'svelte'
   import type { Component } from 'svelte'
   import {
-    Ellipsis, Plus, SlidersHorizontal, PanelLeft, X, Trash2,
-    Inbox, SearchX, Pencil, Menu, Link2Off, GalleryVerticalEnd, Rows2, List, LayoutDashboard,
+    Ellipsis, Plus, SlidersHorizontal, X, Trash2,
+    Inbox, SearchX, Pencil, Link2Off, GalleryVerticalEnd, Rows2, List, LayoutDashboard,
   } from '../lib/icons.ts'
   import '@fontsource-variable/instrument-sans'
   import './app.css'
   import Sidebar from '../lib/Sidebar.svelte'
+  import SidebarIcon from '../lib/SidebarIcon.svelte'
   import Gallery from '../lib/Gallery.svelte'
   import Options from '../lib/Options.svelte'
   import Inspector from '../lib/Inspector.svelte'
@@ -15,6 +16,7 @@
   import Dialog from '../lib/Dialog.svelte'
   import Editor from '../lib/Editor.svelte'
   import Dock from '../lib/Dock.svelte'
+  import CommandCenter from '../lib/CommandCenter.svelte'
   import Tooltip from '../lib/Tooltip.svelte'
   import { appear, exit, findPinRect, glideX, scrollPinIntoView } from '../lib/motion.ts'
   import type { RectSnapshot } from '../lib/motion.ts'
@@ -22,7 +24,7 @@
   import {
     defaults, findPins, inScope, isPinUnavailable, loadLibrary, parseTags, storageKey, withPreview,
   } from '../lib/library.ts'
-  import type { CapturedItem, EditorTask, Filters, Library, Pin, PreviewMetadata, Settings, ThemeId, ViewMode, WebhookConfig } from '../lib/types.ts'
+  import type { CapturedItem, EditorTask, Filters, Library, ParsedLink, Pin, PreviewMetadata, Settings, ThemeId, ViewMode, WebhookConfig } from '../lib/types.ts'
 
   let library = $state.raw<Library>({ pins: [], collections: [], settings: defaults })
   let dmConfig = $state<WebhookConfig>({
@@ -52,9 +54,12 @@
   let peeking = $state(false)
   let pinning = $state(false)
   let peekFocused = $state(false)
+  let morphFromSidebar = $state(false)
   let showSidebarBtn = $state<HTMLButtonElement | undefined>()
   let previewRef = $state<{ dismiss: () => Promise<void> } | undefined>()
-  let search = $state<HTMLInputElement | undefined>()
+  let dockTrigger = $state<HTMLButtonElement | undefined>()
+  let commandOpen = $state(false)
+  let commandAnchor: Element | null = null
   let viewport = $state<HTMLDivElement | undefined>()
   let toast = $state('')
   let scrolled = $state(false)
@@ -149,6 +154,7 @@
     }
     peeking = false
     collapsed = false
+    morphFromSidebar = false
   }
   function collapseSidebar(): void {
     clearPeekTimers()
@@ -157,6 +163,7 @@
     pinning = false
     peeking = false
     peekFocused = false
+    morphFromSidebar = true
     collapsed = true
     suppressPeek = true
     suppressTimer = setTimeout(() => {
@@ -179,6 +186,7 @@
       clearPeekTimers()
       peeking = false
       peekFocused = false
+      if (mobile) morphFromSidebar = false
     }
     resize()
     media.addEventListener('change', resize)
@@ -498,17 +506,78 @@
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   }
-  async function focusSearch(): Promise<void> {
+  function openCommand(): void {
+    clearPeekTimers()
+    peeking = false
+    peekFocused = false
     menu = ''
     drawer = false
     if (selected.length) selected = []
-    await tick()
-    search?.focus()
-    search?.select()
+    commandAnchor = document.activeElement
+    commandOpen = true
+  }
+  function closeCommand(restoreFocus = false): void {
+    commandOpen = false
+    previewTheme = null
+    if (restoreFocus) {
+      tick().then(() => {
+        if (commandAnchor instanceof HTMLElement && commandAnchor.isConnected) {
+          commandAnchor.focus({ preventScroll: true })
+        } else {
+          dockTrigger?.focus({ preventScroll: true })
+        }
+      })
+    }
+  }
+  function savePinFromCommand(input: {
+    link: ParsedLink
+    title?: string
+    tags?: string[]
+    collections?: string[]
+    note?: string
+  }): boolean {
+    const duplicate = library.pins.find((p) => !p.sample && p.key === input.link.key)
+    if (duplicate) return false
+    const next: Pin = {
+      ...input.link,
+      id: crypto.randomUUID(),
+      date: Date.now(),
+      title: input.title || input.link.title,
+      note: input.note || '',
+      favorite: false,
+      tags: input.tags || [],
+      collections: input.collections || [],
+      sample: false,
+    }
+    const others = library.pins.filter((p) => !p.sample || p.key !== next.key)
+    if (!persist({ ...library, pins: [next, ...others] })) return false
+    closeCommand(false)
+    selected = []
+    navigate(inScope(next, scope) ? scope : 'All pins')
+    enrich(next)
+    notify('Pin saved')
+    return true
+  }
+  function previewFromCommand(pin: Pin, restoreFirst = false): void {
+    if (restoreFirst) change([pin.id], { deleted: false })
+    closeCommand(false)
+    scrollPinIntoView(pin.id)
+    preview(pin)
+  }
+  function applyFilterQuery(q: string): void {
+    query = q
+    closeCommand(false)
   }
   function keydown(event: KeyboardEvent): void {
     if (!ready || task || event.defaultPrevented) return
     const key = event.key
+    if ((event.metaKey || event.ctrlKey) && key.toLowerCase() === 'k') {
+      event.preventDefault()
+      if (commandOpen) closeCommand(true)
+      else openCommand()
+      return
+    }
+    if (commandOpen) return
     if (lightbox) {
       if (key === ' ') {
         event.preventDefault()
@@ -540,10 +609,7 @@
         return
       }
     }
-    if ((event.metaKey || event.ctrlKey) && key.toLowerCase() === 'k') {
-      event.preventDefault()
-      focusSearch()
-    } else if ((event.metaKey || event.ctrlKey) && key === '\\') {
+    if ((event.metaKey || event.ctrlKey) && key === '\\') {
       event.preventDefault()
       toggle()
     } else if (key === 'Escape') {
@@ -551,6 +617,7 @@
       else if (drawer) drawer = false
       else if (peeking) {
         clearPeekTimers()
+        suppressPeek = true
         peeking = false
         peekFocused = false
         showSidebarBtn?.focus()
@@ -580,7 +647,7 @@
   }
   function paste(event: ClipboardEvent): void {
     const target = event.target instanceof Element ? event.target : null
-    if (task || lightbox || target?.closest('input, textarea, select')) return
+    if (task || lightbox || commandOpen || target?.closest('input, textarea, select')) return
     const url = event.clipboardData?.getData('text/plain').trim()
     if (url && /^(https?:\/\/|www\.)/i.test(url)) modal({ kind: 'pin', url })
   }
@@ -595,7 +662,7 @@
     if (typeof document !== 'undefined') document.documentElement.dataset.theme = activeTheme
   })
   $effect(() => {
-    if (menu !== 'view') previewTheme = null
+    if (menu !== 'view' && !commandOpen) previewTheme = null
   })
   $effect(() => {
     library.settings.view
@@ -617,6 +684,24 @@
 
 <svelte:head><title>{heading} · Starlight</title></svelte:head>
 <svelte:window onkeydown={keydown} onpaste={paste} onstorage={sync} onresize={() => syncSegPill(true)}
+  onpointermove={e => {
+    if (e.pointerType === 'touch') return
+    if (suppressPeek && e.clientX > 56) suppressPeek = false
+    if (
+      !mobile &&
+      collapsed &&
+      !peeking &&
+      !suppressPeek &&
+      !task &&
+      !lightbox &&
+      !commandOpen &&
+      !menu &&
+      e.clientX <= 20 &&
+      !(e.target instanceof Element && e.target.closest('.sidebar-trigger'))
+    ) {
+      openPeek(e)
+    }
+  }}
   onpointerdown={e => { if (menu && !(e.target instanceof Element && e.target.closest('.tools'))) menu = '' }} />
 
 {#if failure}
@@ -624,6 +709,15 @@
 {:else if ready}
   <div class={['app', { compact: !rail, inspecting: !!current }]}>
     {#if !mobile}<div class={['rail-spacer', { docked }]} aria-hidden="true"></div>{/if}
+    {#if !mobile && collapsed && !peeking && !task && !lightbox && !commandOpen && !menu}
+      <div
+        class="edge-trigger"
+        aria-hidden="true"
+        onpointerenter={openPeek}
+        onpointermove={openPeek}
+        onpointerleave={scheduleClosePeek}
+      ></div>
+    {/if}
     {#if sidebarVisible}
       {#if mobile}<button class="shade" aria-label="Close sidebar" onclick={toggle} {@attach appear('shade')} out:exit|global={'shade'}></button>{/if}
       <Sidebar {library} {scope} overlay={mobile} floating={floatingPeek} {pinning} {navigate} {toggle}
@@ -641,15 +735,17 @@
           <button
             class="icon sidebar-trigger"
             bind:this={showSidebarBtn}
-            data-tip={floatingPeek ? 'Pin sidebar' : 'Show sidebar'}
+            data-tip="Show sidebar"
             aria-label="Show sidebar"
             aria-expanded={mobile ? drawer : !collapsed || peeking}
             aria-controls="library-sidebar"
-            onpointerenter={openPeek}
-            onpointerleave={e => { suppressPeek = false; scheduleClosePeek(e) }}
             onclick={toggle}
           >
-            {#if mobile}<Menu size={19} />{:else}<PanelLeft size={17} />{/if}
+            <SidebarIcon
+              mode={mobile ? (drawer ? 'sidebar' : 'hamburger') : 'hamburger'}
+              initial={!mobile && morphFromSidebar ? 'sidebar' : undefined}
+              size={18}
+            />
           </button>
         {/if}
         <h1>{heading}</h1>
@@ -721,12 +817,15 @@
         {/if}
       </div>
       <Dock
-        bind:query
-        bind:search
+        {query}
+        {commandOpen}
+        bind:trigger={dockTrigger}
         {selection}
         {scope}
         {starred}
         pinsCount={pins.length}
+        {openCommand}
+        clearQuery={() => (query = '')}
         clearSelection={() => (selected = [])}
         selectAll={() => (selected = pins.map((p) => p.id))}
         restore={() => change(selected, { deleted: false })}
@@ -735,7 +834,6 @@
         toggleFavorites={() => change(selected, { favorite: !starred })}
         exportSelection={() => download(selection)}
         removeSelection={() => remove(selected)}
-        addPin={() => edit()}
       />
     </main>
     {#if current}
@@ -749,6 +847,26 @@
     <Preview bind:this={previewRef} pin={expanded} origin={previewOrigin} close={() => lightbox = ''}
       previous={index > 0 ? () => { const p = pins[index - 1]; scrollPinIntoView(p.id); preview(p) } : null}
       next={index >= 0 && index < pins.length - 1 ? () => { const p = pins[index + 1]; scrollPinIntoView(p.id); preview(p) } : null} />
+  {/if}
+  {#if commandOpen}
+    <CommandCenter
+      {library}
+      {scope}
+      {filters}
+      activeQuery={query}
+      {pending}
+      initialQuery={query}
+      close={closeCommand}
+      previewPin={previewFromCommand}
+      savePin={savePinFromCommand}
+      {navigate}
+      {applyFilterQuery}
+      clearSearchAndFilters={() => navigate(scope)}
+      {update}
+      previewTheme={(t) => (previewTheme = t)}
+      toggleSidebar={toggle}
+      {modal}
+    />
   {/if}
   {#if task?.kind === 'confirm'}
     <Dialog title={task.title} close={() => task = null}>
