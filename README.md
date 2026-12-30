@@ -2,6 +2,12 @@
 
 Starlight is a personal library of YouTube, Instagram, GitHub, Notion and Medium links. It uses Svelte 5, Motion for JavaScript, SvelteKit's Node adapter and browser local storage.
 
+## Interactive card gallery
+
+Visit `/cards` for Cardfolio, an independent gallery of 54 interactive designs in 35 categories. Choose **New** for the 30 additions or filter by category and shape. Hover over or tap a card to try it. Select its caption for layout and motion notes. The examples use local sample data. Bookmarks and theme preferences use separate `cardfolio.*` storage keys.
+
+Run `node scripts/export-cards.mjs` to create `dist/Cardfolio.html` with the font, artwork, audio and code embedded. It opens directly in a browser. After generating that file and running `npm run build`, run `node test/cards-browser.ts` to check both versions in isolated Chrome. See [gallery asset credits](src/routes/cards/art/credits.md).
+
 ## Local development
 
 This checkout was initialized with `develop web`. The included Nix flake targets Apple Silicon and provides Node.js 22 and npm. Run these one-off checks from the project directory:
