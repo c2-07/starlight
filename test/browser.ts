@@ -109,11 +109,100 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
   await click('Inspect ThePrimeagen/harpoon')
   await page.locator('.cover .overview').waitFor()
   await click('Close inspector')
+  await page.locator('aside[aria-label="Pin details"]').waitFor({ state: 'detached' })
   if (mobile) await click('Show sidebar')
   await click('GitHub')
   assert.equal(await page.getByRole('region', { name: 'GitHub thumbnails' }).count(), 0)
   if (mobile) await click('Show sidebar')
   await click('All pins')
+
+  // Verify Notion sidebar motion on desktop (collapse -> hover float peek -> keep open inside -> dismiss on leave -> pin same element to dock -> Escape & Cmd/Ctrl+\) and overlay drawer on mobile.
+  if (!mobile) {
+    const mainEl = page.locator('main')
+    await click('Hide sidebar')
+    await page.locator('.sidebar-shell').waitFor({ state: 'detached' })
+    await page.waitForTimeout(300)
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
+    const mainBoxFull = await mainEl.boundingBox()
+    assert.ok(mainBoxFull)
+
+    // Hover top-left trigger reveals floating sidebar without moving <main>.
+    const trigger = page.getByRole('button', { name: 'Show sidebar', exact: true })
+    await trigger.hover()
+    const floatingShell = page.locator('.sidebar-shell.floating')
+    await floatingShell.waitFor()
+    await page.waitForTimeout(240)
+    const mainBoxPeek = await mainEl.boundingBox()
+    assert.ok(mainBoxPeek)
+    assert.ok(Math.abs(mainBoxPeek.x - mainBoxFull.x) < 1)
+    assert.ok(Math.abs(mainBoxPeek.width - mainBoxFull.width) < 1)
+
+    // Moving pointer inside keeps it open.
+    await floatingShell.hover({ position: { x: 80, y: 120 } })
+    await page.waitForTimeout(260)
+    assert.equal(await floatingShell.count(), 1)
+
+    // Moving pointer away dismisses floating peek cleanly without moving <main>.
+    await page.locator('header.bar h1').hover()
+    await page.locator('.sidebar-shell').waitFor({ state: 'detached' })
+    await page.waitForTimeout(100)
+    const mainBoxAfterLeave = await mainEl.boundingBox()
+    assert.ok(mainBoxAfterLeave && Math.abs(mainBoxAfterLeave.x - mainBoxFull.x) < 1)
+
+    // Hover trigger -> press Escape dismisses peek & returns focus to trigger.
+    await trigger.hover()
+    await floatingShell.waitFor()
+    await escape()
+    await page.locator('.sidebar-shell').waitFor({ state: 'detached' })
+    assert.ok(await trigger.evaluate((el) => document.activeElement === el))
+
+    // Hover trigger -> Pin sidebar transitions the SAME DOM element into docked mode & shifts <main>.
+    await page.locator('header.bar h1').hover()
+    await trigger.hover()
+    await floatingShell.waitFor()
+    const shellHandle = await floatingShell.elementHandle()
+    assert.ok(shellHandle)
+    await click('Pin sidebar')
+    await page.waitForTimeout(340)
+    assert.ok(await shellHandle.evaluate((el) => el.isConnected && !el.classList.contains('floating')))
+    const mainBoxDocked = await mainEl.boundingBox()
+    assert.ok(mainBoxDocked)
+    assert.ok(mainBoxDocked.x > mainBoxFull.x + 150)
+    assert.ok(mainBoxDocked.width < mainBoxFull.width - 150)
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
+
+    // Ctrl+\ toggles sidebar closed and back open.
+    await page.keyboard.press('Control+\\')
+    await page.locator('.sidebar-shell').waitFor({ state: 'detached' })
+    await page.waitForTimeout(280)
+    await page.keyboard.press('Control+\\')
+    await page.locator('aside[aria-label="Library navigation"]').waitFor()
+    await page.waitForTimeout(300)
+  } else {
+    await page.locator('.sidebar-shell').waitFor({ state: 'detached' })
+    await click('Show sidebar')
+    await page.locator('.sidebar-shell').waitFor()
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
+    await page.getByRole('button', { name: 'Close sidebar', exact: true }).click({ position: { x: 350, y: 400 } })
+    await page.locator('.sidebar-shell').waitFor({ state: 'detached' })
+  }
+
+  // Verify Quick Look via Space (hides source card, frame click doesn't dismiss, ArrowRight steps, Space closes).
+  const harpoonBtn = page.getByRole('button', { name: 'Inspect ThePrimeagen/harpoon' })
+  await harpoonBtn.focus()
+  await page.keyboard.press(' ')
+  const qlHarpoon = page.locator('dialog[aria-label="Preview ThePrimeagen/harpoon"]')
+  await qlHarpoon.waitFor()
+  await page.waitForTimeout(420)
+  assert.equal(await page.locator('.tile.previewing-source').count(), 1)
+  await qlHarpoon.locator('.frame').click()
+  assert.equal(await qlHarpoon.count(), 1)
+  await page.keyboard.press('ArrowRight')
+  await page.locator('dialog[aria-label^="Preview "]').waitFor()
+  assert.equal(await qlHarpoon.count(), 0)
+  await page.keyboard.press(' ')
+  await page.locator('dialog[aria-label^="Preview"]').waitFor({ state: 'detached' })
+
   await page.locator('.tile .item').first().click()
   await click('Expand preview')
   await page.locator('.stage img').waitFor()
@@ -133,19 +222,57 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
     await page.locator('.tile').first().waitFor()
   }
 
-  // Verify Search and Add pin moved to the persistent bottom floating dock.
+  // Verify Search and Add pin live in separate floating tubes at the bottom.
   assert.equal(await page.locator('header.bar').getByRole('button', { name: 'Add pin' }).count(), 0)
   assert.equal(await page.locator('aside[aria-label="Library navigation"] input').count(), 0)
   const dock = page.locator('.dock')
+  const addTube = page.locator('.add-tube')
   await dock.waitFor()
+  await addTube.waitFor()
   const dockSearch = dock.getByLabel('Search current view')
-  const dockAdd = dock.getByRole('button', { name: 'Add pin' })
+  const dockAdd = addTube.getByRole('button', { name: 'Add pin' })
   assert.equal(await dockSearch.count(), 1)
   assert.equal(await dockAdd.count(), 1)
+
+  // Verify Spotlight search lift on activation (~25% height, centered horizontally) and smooth return on Escape.
+  const restDockBox = await dock.boundingBox()
+  const addTubeBox = await addTube.boundingBox()
+  assert.ok(restDockBox && addTubeBox && restDockBox.y > height * 0.8)
+  assert.ok(addTubeBox.x > restDockBox.x + restDockBox.width + 4)
+
   await dockSearch.fill('harpoon')
   await page.waitForFunction(() => document.querySelectorAll('.tile').length === 1)
+  assert.ok(await dock.evaluate((el) => el.classList.contains('elevated')))
+  assert.ok(await addTube.evaluate((el) => el.classList.contains('receded')))
+  await page.waitForTimeout(520)
+  const activeDockBox = await dock.boundingBox()
+  assert.ok(activeDockBox)
+  const activeCenterY = activeDockBox.y + activeDockBox.height / 2
+  assert.ok(activeCenterY < height * 0.45 && Math.abs(activeCenterY - height * 0.25) < 40)
+  if (!mobile) {
+    const mainBox = await page.locator('main').boundingBox()
+    assert.ok(mainBox)
+    const activeCenterX = activeDockBox.x + activeDockBox.width / 2
+    assert.ok(Math.abs(activeCenterX - (mainBox.x + mainBox.width / 2)) < 12)
+  }
+
   await dock.getByRole('button', { name: 'Clear search' }).click()
   await page.waitForFunction(() => document.querySelectorAll('.tile').length > 1)
+  assert.ok(await dock.evaluate((el) => el.classList.contains('elevated')))
+
+  await dockSearch.press('Escape')
+  await page.waitForTimeout(480)
+  assert.ok(await dock.evaluate((el) => !el.classList.contains('elevated')))
+  const returnedDockBox = await dock.boundingBox()
+  assert.ok(returnedDockBox && Math.abs(returnedDockBox.y - restDockBox.y) < 4)
+
+  // Verify N shortcut opens Add pin dialog.
+  if (!mobile) {
+    await page.keyboard.press('n')
+    await page.locator('dialog[aria-label="Add pin"]').waitFor()
+    await escape()
+    await page.locator('dialog[aria-label="Add pin"]').waitFor({ state: 'detached' })
+  }
 
   // Verify delayed custom tooltip on desktop (not instant, shows concise name after ~420ms, hides on Escape/unhover).
   if (!mobile) {
