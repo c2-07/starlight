@@ -1,12 +1,13 @@
 <script lang="ts">
   import type { Component } from 'svelte'
   import {
-    Layers2, Inbox, Star, Trash2, Settings2, PanelLeft, Plus, Ellipsis, Camera, BookOpen,
+    Layers2, Inbox, Star, Trash2, Settings2, Plus, Ellipsis, Camera, BookOpen,
     CodeXml, WandSparkles, Folder, Palette, House, BriefcaseBusiness, Trophy, Smartphone,
   } from './icons.ts'
   import { tick } from 'svelte'
   import { inScope, isPinUnavailable, sources } from './library.ts'
   import Source from './Source.svelte'
+  import SidebarIcon from './SidebarIcon.svelte'
   import { glideY, panelIn, panelOut } from './motion.ts'
   import type { EditorTask, Library, SourceName } from './types.ts'
 
@@ -126,9 +127,9 @@
   <header>
     <button class="brand" onclick={() => navigate('All pins')}><img src="/mark.svg" width="26" alt="" />Starlight</button>
     {#if floating}
-      <button class="icon" data-tip="Pin sidebar" aria-label="Pin sidebar" onclick={() => (onPin ? onPin() : toggle())}><PanelLeft size={17} /></button>
+      <button class="icon" data-tip="Pin sidebar" aria-label="Pin sidebar" onclick={() => (onPin ? onPin() : toggle())}><SidebarIcon mode="sidebar" size={17} /></button>
     {:else}
-      <button class="icon" data-tip="Hide sidebar" aria-label="Hide sidebar" onclick={toggle}><PanelLeft size={17} /></button>
+      <button class="icon" data-tip="Hide sidebar" aria-label="Hide sidebar" onclick={toggle}><SidebarIcon mode="sidebar" size={17} /></button>
     {/if}
   </header>
   <nav bind:this={navEl} class={{ 'pill-active': pillReady }}>
@@ -164,13 +165,13 @@
     transition: top .24s cubic-bezier(.22, 1, .36, 1), bottom .24s cubic-bezier(.22, 1, .36, 1), left .24s cubic-bezier(.22, 1, .36, 1) }
   .sidebar-shell.floating, .sidebar-shell.pinning { z-index: 6 }
   .sidebar-shell.floating { top: 56px; bottom: 14px; left: 10px }
-  .sidebar-shell.floating::before { content: ''; position: absolute; top: -18px; left: -10px; right: 0; height: 22px }
+  .sidebar-shell.floating::before { content: ''; position: absolute; top: -10px; bottom: -10px; left: -14px; width: 14px; z-index: -1 }
   aside { width: 100%; display: flex; flex-direction: column; padding: 0 12px 12px 4px; height: 100%;
     color: var(--ink-soft); background: var(--side); border: 1px solid transparent; border-radius: 0; box-shadow: none;
     transition: background-color .22s ease, color .18s ease, border-radius .24s cubic-bezier(.22, 1, .36, 1),
       border-color .22s ease, box-shadow .24s ease, padding .24s ease }
-  .sidebar-shell.floating aside { padding: 0 12px 12px; background: var(--popover);
-    backdrop-filter: blur(24px) saturate(1.3); border-color: var(--popover-border); border-radius: 13px; box-shadow: var(--shadow) }
+  .sidebar-shell.floating aside { padding: 0 12px 12px; background: color-mix(in oklab, var(--side) 96%, transparent);
+    backdrop-filter: blur(24px) saturate(1.25); border-color: var(--popover-border); border-radius: 13px; box-shadow: var(--shadow) }
   header, .brand, h2, .nav-item { display: flex; align-items: center }
   header { justify-content: space-between; min-height: 65px; padding-left: 8px }
   .brand { gap: 8px; font-size: var(--text-xl); font-weight: var(--weight-bold); letter-spacing: var(--track-tight); color: var(--ink) }
