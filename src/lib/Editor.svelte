@@ -71,7 +71,7 @@
     ['data', 'Data & Shortcuts'],
   ]
   const shortcuts: [string, string][] = [
-    ['Search current view', '⌘ K'],
+    ['Open command center', '⌘ K'],
     ['Add pin', 'N'],
     ['Toggle sidebar', '⌘ \\'],
     ['Select all pins', '⌘ A'],
