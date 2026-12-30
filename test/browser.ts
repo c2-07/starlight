@@ -3,6 +3,7 @@
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { storageKey } from '../src/lib/library.ts'
+import { dockPlaceholders, PLACEHOLDER_INTERVAL_MS } from '../src/lib/command.ts'
 import type { Library, Pin } from '../src/lib/types.ts'
 
 // Dynamic import keeps TypeScript decoupled from generated build output before `vite build`.
@@ -38,7 +39,10 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
     const url = route.request().url()
     if (!url.startsWith(root)) return route.abort()
     if (url === root) return route.fulfill({ contentType: 'text/html', body: html })
-    if (url === root + 'api/preview') return route.fulfill({ json: { title: 'SvelteKit' } })
+    if (url === root + 'api/preview') {
+      const body = route.request().postData() || ''
+      return route.fulfill({ json: { title: body.includes('vitejs/vite') ? 'Vite' : 'SvelteKit' } })
+    }
     if (url === root + 'api/instagram/inbox') {
       return route.fulfill({
         json: {
@@ -126,39 +130,54 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
     const mainBoxFull = await mainEl.boundingBox()
     assert.ok(mainBoxFull)
 
-    // Hover top-left trigger reveals floating sidebar without moving <main>.
+    // After collapsing, trigger morphs smoothly into a real hamburger (bars reach x2 >= 19.5).
     const trigger = page.getByRole('button', { name: 'Show sidebar', exact: true })
+    assert.equal(await trigger.locator('svg').getAttribute('data-icon-state'), 'hamburger')
+    await page.waitForFunction(() => {
+      const lines = document.querySelectorAll('.sidebar-trigger svg > line')
+      return lines.length === 3 && Number(lines[0].getAttribute('x2')) >= 19.5
+    })
+
+    // Hovering the hamburger button itself must NOT open the floating sidebar.
     await trigger.hover()
+    await page.waitForTimeout(200)
+    assert.equal(await page.locator('.sidebar-shell').count(), 0)
+
+    // Moving mouse close to the left screen edge reveals floating sidebar without moving <main>.
     const floatingShell = page.locator('.sidebar-shell.floating')
+    await page.mouse.move(8, 380)
     await floatingShell.waitFor()
-    await page.waitForTimeout(240)
+    await page.waitForTimeout(280)
     const mainBoxPeek = await mainEl.boundingBox()
     assert.ok(mainBoxPeek)
     assert.ok(Math.abs(mainBoxPeek.x - mainBoxFull.x) < 1)
     assert.ok(Math.abs(mainBoxPeek.width - mainBoxFull.width) < 1)
 
-    // Moving pointer inside keeps it open.
+    // Moving pointer inside or all the way against the left edge keeps it open.
     await floatingShell.hover({ position: { x: 80, y: 120 } })
+    await page.waitForTimeout(260)
+    assert.equal(await floatingShell.count(), 1)
+    await page.mouse.move(1, 420)
     await page.waitForTimeout(260)
     assert.equal(await floatingShell.count(), 1)
 
     // Moving pointer away dismisses floating peek cleanly without moving <main>.
-    await page.locator('header.bar h1').hover()
+    await page.mouse.move(700, 420)
     await page.locator('.sidebar-shell').waitFor({ state: 'detached' })
     await page.waitForTimeout(100)
     const mainBoxAfterLeave = await mainEl.boundingBox()
     assert.ok(mainBoxAfterLeave && Math.abs(mainBoxAfterLeave.x - mainBoxFull.x) < 1)
 
-    // Hover trigger -> press Escape dismisses peek & returns focus to trigger.
-    await trigger.hover()
+    // Left-edge reveal -> press Escape dismisses peek & returns focus to trigger.
+    await page.mouse.move(8, 380)
     await floatingShell.waitFor()
     await escape()
     await page.locator('.sidebar-shell').waitFor({ state: 'detached' })
     assert.ok(await trigger.evaluate((el) => document.activeElement === el))
 
-    // Hover trigger -> Pin sidebar transitions the SAME DOM element into docked mode & shifts <main>.
-    await page.locator('header.bar h1').hover()
-    await trigger.hover()
+    // Move away to reset suppressPeek, left-edge reveal -> Pin sidebar transitions the SAME DOM element into docked mode & shifts <main>.
+    await page.mouse.move(700, 420)
+    await page.mouse.move(8, 380)
     await floatingShell.waitFor()
     const shellHandle = await floatingShell.elementHandle()
     assert.ok(shellHandle)
@@ -170,6 +189,14 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
     assert.ok(mainBoxDocked.x > mainBoxFull.x + 150)
     assert.ok(mainBoxDocked.width < mainBoxFull.width - 150)
     assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
+
+    // Collapse again and click hamburger directly to dock (disabling hover mode).
+    await click('Hide sidebar')
+    await page.locator('.sidebar-shell').waitFor({ state: 'detached' })
+    await click('Show sidebar')
+    await page.locator('aside[aria-label="Library navigation"]').waitFor()
+    await page.waitForTimeout(300)
+    assert.equal(await page.locator('.sidebar-shell.floating').count(), 0)
 
     // Ctrl+\ toggles sidebar closed and back open.
     await page.keyboard.press('Control+\\')
@@ -222,49 +249,129 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
     await page.locator('.tile').first().waitFor()
   }
 
-  // Verify Search and Add pin live in separate floating tubes at the bottom.
+  // Verify Command Center lives in the bottom dock with no floating + Add pin tube.
   assert.equal(await page.locator('header.bar').getByRole('button', { name: 'Add pin' }).count(), 0)
   assert.equal(await page.locator('aside[aria-label="Library navigation"] input').count(), 0)
+  const floatEl = page.locator('.float')
   const dock = page.locator('.dock')
-  const addTube = page.locator('.add-tube')
   await dock.waitFor()
-  await addTube.waitFor()
-  const dockSearch = dock.getByLabel('Search current view')
-  const dockAdd = addTube.getByRole('button', { name: 'Add pin' })
-  assert.equal(await dockSearch.count(), 1)
-  assert.equal(await dockAdd.count(), 1)
+  assert.equal(await page.locator('.add-tube').count(), 0)
+  const dockTrigger = dock.getByRole('button', { name: 'Open command center' })
+  assert.equal(await dockTrigger.count(), 1)
 
-  // Verify Spotlight search lift on activation (~25% height, centered horizontally) and smooth return on Escape.
   const restDockBox = await dock.boundingBox()
-  const addTubeBox = await addTube.boundingBox()
-  assert.ok(restDockBox && addTubeBox && restDockBox.y > height * 0.8)
-  assert.ok(addTubeBox.x > restDockBox.x + restDockBox.width + 4)
+  assert.ok(restDockBox && restDockBox.y > height * 0.8)
 
-  await dockSearch.fill('harpoon')
-  await page.waitForFunction(() => document.querySelectorAll('.tile').length === 1)
-  assert.ok(await dock.evaluate((el) => el.classList.contains('elevated')))
-  assert.ok(await addTube.evaluate((el) => el.classList.contains('receded')))
-  await page.waitForTimeout(520)
-  const activeDockBox = await dock.boundingBox()
-  assert.ok(activeDockBox)
-  const activeCenterY = activeDockBox.y + activeDockBox.height / 2
-  assert.ok(activeCenterY < height * 0.45 && Math.abs(activeCenterY - height * 0.25) < 40)
+  // Verify cycling placeholder text on desktop.
   if (!mobile) {
-    const mainBox = await page.locator('main').boundingBox()
-    assert.ok(mainBox)
-    const activeCenterX = activeDockBox.x + activeDockBox.width / 2
-    assert.ok(Math.abs(activeCenterX - (mainBox.x + mainBox.width / 2)) < 12)
+    const triggerText = (await dockTrigger.textContent()) || ''
+    const initialHint = dockPlaceholders.find((h) => triggerText.includes(h))
+    assert.ok(initialHint, 'Expected dock trigger to show one of dockPlaceholders')
+    await page.waitForFunction(
+      ({ current, all }) => {
+        const text = document.querySelector('.dock-trigger')?.textContent || ''
+        return all.some((h) => h !== current && text.includes(h))
+      },
+      { current: initialHint, all: [...dockPlaceholders] },
+      { timeout: PLACEHOLDER_INTERVAL_MS + 1500 },
+    )
   }
 
-  await dock.getByRole('button', { name: 'Clear search' }).click()
-  await page.waitForFunction(() => document.querySelectorAll('.tile').length > 1)
-  assert.ok(await dock.evaluate((el) => el.classList.contains('elevated')))
+  // Open Command Center: opens directly in upper region while dock stays anchored at the bottom (never flies bottom-to-top).
+  const cmdDialog = page.locator('[role="dialog"][aria-label="Command center"]')
+  const cmdInput = cmdDialog.getByRole('combobox', { name: 'Command center search' })
+  if (!mobile) {
+    await page.keyboard.press('Control+k')
+    await cmdDialog.waitFor()
+    await page.keyboard.press('Control+k')
+    await cmdDialog.waitFor({ state: 'detached' })
+  }
+  await dockTrigger.click()
+  await cmdDialog.waitFor()
+  await page.waitForTimeout(360)
+  const cmdBox = await cmdDialog.boundingBox()
+  const dockWhileOpen = await dock.boundingBox()
+  assert.ok(cmdBox && cmdBox.y < height * 0.35)
+  assert.ok(dockWhileOpen && dockWhileOpen.y > height * 0.8)
+  assert.ok(await floatEl.evaluate((el) => el.classList.contains('receded')))
 
-  await dockSearch.press('Escape')
-  await page.waitForTimeout(480)
-  assert.ok(await dock.evaluate((el) => !el.classList.contains('elevated')))
-  const returnedDockBox = await dock.boundingBox()
-  assert.ok(returnedDockBox && Math.abs(returnedDockBox.y - restDockBox.y) < 4)
+  // Verify Ctrl+N / Ctrl+P navigation in Command Center on desktop.
+  if (!mobile) {
+    assert.equal(await cmdInput.getAttribute('aria-activedescendant'), 'cmd-opt-0')
+    await cmdInput.press('Control+n')
+    assert.equal(await cmdInput.getAttribute('aria-activedescendant'), 'cmd-opt-1')
+    await cmdInput.press('Control+p')
+    assert.equal(await cmdInput.getAttribute('aria-activedescendant'), 'cmd-opt-0')
+  }
+
+  // Search pin -> Enter opens Quick Look preview directly.
+  await cmdInput.fill('harpoon')
+  const firstOpt = cmdDialog.locator('[role="option"]').first()
+  await firstOpt.waitFor()
+  assert.match((await firstOpt.textContent()) || '', /ThePrimeagen\/harpoon/)
+  await cmdInput.press('Enter')
+  await cmdDialog.waitFor({ state: 'detached' })
+  const harpoonPreview = page.locator('dialog[aria-label="Preview ThePrimeagen/harpoon"]')
+  await harpoonPreview.waitFor()
+  await escape()
+  await harpoonPreview.waitFor({ state: 'detached' })
+
+  // Filter current gallery via Shift+Enter -> dock shows active filter with Clear search button.
+  await dockTrigger.click()
+  await cmdInput.fill('messi')
+  await cmdInput.press('Shift+Enter')
+  await cmdDialog.waitFor({ state: 'detached' })
+  await page.waitForFunction(() => document.querySelectorAll('.tile').length < 10)
+  assert.match((await dockTrigger.textContent()) || '', /messi/)
+  await dock.getByRole('button', { name: 'Clear search' }).click()
+  await page.waitForFunction(() => document.querySelectorAll('.tile').length > 10)
+
+  // Switch scope, view, and theme via Command Center, then restore defaults.
+  await dockTrigger.click()
+  await cmdInput.fill('favorites')
+  await cmdInput.press('Enter')
+  await cmdDialog.waitFor({ state: 'detached' })
+  assert.equal((await page.locator('header.bar h1').textContent())?.trim(), 'Favorites')
+
+  await dockTrigger.click()
+  await cmdInput.fill('list')
+  await cmdInput.press('Enter')
+  await cmdDialog.waitFor({ state: 'detached' })
+  await page.locator('.row').first().waitFor()
+
+  await dockTrigger.click()
+  await cmdInput.fill('charcoal')
+  await cmdInput.press('Enter')
+  await cmdDialog.waitFor({ state: 'detached' })
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'charcoal')
+
+  await dockTrigger.click()
+  await cmdInput.fill('daylight')
+  await cmdInput.press('Enter')
+  await cmdDialog.waitFor({ state: 'detached' })
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'daylight')
+
+  await dockTrigger.click()
+  await cmdInput.fill('cards')
+  await cmdInput.press('Enter')
+  await cmdDialog.waitFor({ state: 'detached' })
+  await page.locator('.tile').first().waitFor()
+
+  await dockTrigger.click()
+  await cmdInput.fill('all pins')
+  await cmdInput.press('Enter')
+  await cmdDialog.waitFor({ state: 'detached' })
+  assert.equal((await page.locator('header.bar h1').textContent())?.trim(), 'All pins')
+
+  // Inline Add pin sub-mode validation & dismissal.
+  await dockTrigger.click()
+  await cmdDialog.getByRole('option', { name: /Add pin/i }).first().click()
+  await cmdDialog.getByRole('button', { name: 'Back to search' }).waitFor()
+  await cmdDialog.getByLabel('Pin link').fill('example.com')
+  await cmdDialog.getByRole('button', { name: 'Save pin' }).click()
+  await cmdDialog.getByRole('alert').waitFor()
+  await escape()
+  await cmdDialog.waitFor({ state: 'detached' })
 
   // Verify N shortcut opens Add pin dialog.
   if (!mobile) {
@@ -276,16 +383,17 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
 
   // Verify delayed custom tooltip on desktop (not instant, shows concise name after ~420ms, hides on Escape/unhover).
   if (!mobile) {
-    await dockAdd.hover()
+    const filterBtn = page.getByRole('button', { name: 'Filter pins' })
+    await filterBtn.hover()
     assert.equal(await page.locator('[role="tooltip"].visible').count(), 0)
     await page.waitForTimeout(520)
     const tip = page.locator('[role="tooltip"].visible')
     await tip.waitFor()
-    assert.equal((await tip.textContent())?.trim(), 'Add pin')
+    assert.equal((await tip.textContent())?.trim(), 'Filter')
     await escape()
     assert.equal(await page.locator('[role="tooltip"].visible').count(), 0)
     await page.locator('header.bar h1').hover()
-    await dockAdd.hover()
+    await filterBtn.hover()
     await page.waitForTimeout(520)
     await tip.waitFor()
     await page.locator('header.bar h1').hover()
@@ -304,7 +412,7 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
   const delColor = await delBtn.evaluate((el) => getComputedStyle(el).color)
   assert.notEqual(delColor, 'rgb(32, 32, 34)')
   await dock.getByRole('button', { name: 'Clear selection' }).click()
-  await dock.getByLabel('Search current view').waitFor()
+  await dock.getByRole('button', { name: 'Open command center' }).waitFor()
   assert.ok(await dockHandle.evaluate((el) => el.isConnected && !el.classList.contains('selecting')))
 
   // Verify Filter button active count badge.
@@ -378,14 +486,15 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
   await page.getByPlaceholder('Separate tags with commas').fill('research, inspiration')
   await click('Save')
   assert.ok((await pins()).slice(0, 2).every((p) => p.tags.includes('research')))
-  await click('Add pin')
-  await page.getByPlaceholder('Paste a link').fill('example.com')
-  await click('Save pin')
-  await page.getByRole('alert').waitFor()
-  await page.getByPlaceholder('Paste a link').fill('github.com/sveltejs/kit')
-  await click('Save pin')
+  await dockTrigger.click()
+  await cmdDialog.getByRole('option', { name: /Add pin/i }).first().click()
+  await cmdDialog.getByLabel('Pin link').fill('example.com')
+  await cmdDialog.getByRole('button', { name: 'Save pin' }).click()
+  await cmdDialog.getByRole('alert').waitFor()
+  await cmdDialog.getByLabel('Pin link').fill('github.com/sveltejs/kit')
+  await cmdDialog.getByRole('button', { name: 'Save pin' }).click()
   await page.getByRole('button', { name: 'Inspect SvelteKit' }).waitFor()
-  await page.locator('dialog[aria-label="Add pin"]').waitFor({ state: 'detached' })
+  await cmdDialog.waitFor({ state: 'detached' })
   await page.reload()
   await click('Inspect SvelteKit')
   await page.locator('.cover .overview').waitFor()
@@ -395,6 +504,22 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
   await click('Trash')
   await click('Restore SvelteKit')
   assert.equal((await pins())[0].deleted, false)
+
+  // Verify direct URL paste add via Command Center.
+  if (mobile) await click('Show sidebar')
+  await click('All pins')
+  await dockTrigger.click()
+  await cmdInput.fill('github.com/vitejs/vite')
+  await cmdInput.press('Enter')
+  await cmdDialog.waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: 'Inspect Vite' }).waitFor()
+  await page.evaluate((key) => {
+    const lib = JSON.parse(localStorage.getItem(key) || '{}') as Library
+    lib.pins = lib.pins.filter((p) => p.key !== 'https://github.com/vitejs/vite')
+    localStorage.setItem(key, JSON.stringify(lib))
+  }, storageKey)
+  await page.reload()
+  await page.locator('.tile').first().waitFor()
 
   // Verify expired/invalid links are hidden by default, auto-detected on 404 image, and toggleable.
   if (mobile) await click('Show sidebar')
