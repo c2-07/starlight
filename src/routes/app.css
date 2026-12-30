@@ -431,10 +431,11 @@ svg.lucide { stroke-width: 1.7 }
 .destructive { background: var(--destructive-bg); color: var(--destructive-ink) }
 .destructive:hover { background: var(--destructive-hover) }
 .icon:active, .primary:active, .secondary:active, .danger:active { scale: .95 }
-.app { height: 100dvh; display: flex; padding: 8px 8px 8px 0; width: 100%; position: relative; overflow: clip }
-.app.compact { padding-left: 8px }
+.app { height: 100dvh; display: flex; padding: 8px; width: 100%; position: relative; overflow: clip }
+.rail-spacer { flex: none; height: 100%; width: 0; pointer-events: none; transition: width .24s cubic-bezier(.22, 1, .36, 1) }
+.rail-spacer.docked { width: calc(var(--rail) - 8px) }
 main { background: var(--canvas); box-shadow: var(--surface); border-radius: var(--radius); display: flex;
-  flex-direction: column; flex: 1; min-width: 0; position: relative; overflow: hidden;
+  flex-direction: column; flex: 1; min-width: 0; position: relative; overflow: hidden; z-index: 1;
   transition: background-color .18s ease, color .18s ease, border-color .18s ease }
 .bar { display: flex; align-items: center; height: 56px; padding: 0 var(--pad); gap: 9px; flex-shrink: 0;
   background: var(--canvas); border-bottom: 1px solid transparent; z-index: 2;
@@ -490,6 +491,7 @@ h1 { margin: 0; font-size: var(--text-lg); letter-spacing: var(--track-heading);
 @media (max-width: 760px) {
   :root { --pad: 11px }
   .app, .app.compact { padding: 0 }
+  .rail-spacer { display: none }
   main { border-radius: 0 }
   .bar { height: 56px; gap: 6px }
   .segmented { display: none }
