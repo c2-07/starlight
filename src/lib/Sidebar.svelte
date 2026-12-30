@@ -7,7 +7,7 @@
   import { tick } from 'svelte'
   import { inScope, isPinUnavailable, sources } from './library.ts'
   import Source from './Source.svelte'
-  import { appear, exit, glideY } from './motion.ts'
+  import { glideY, panelIn, panelOut } from './motion.ts'
   import type { EditorTask, Library, SourceName } from './types.ts'
 
   type IconComponent = Component<{ size?: number }>
@@ -15,14 +15,28 @@
   let {
     library,
     scope,
+    overlay = false,
+    floating = false,
+    pinning = false,
     navigate,
     toggle,
+    onPin,
+    onPeekEnter,
+    onPeekLeave,
+    onPeekFocusChange,
     modal,
   }: {
     library: Library
     scope: string
+    overlay?: boolean
+    floating?: boolean
+    pinning?: boolean
     navigate: (next: string) => void
     toggle: () => void
+    onPin?: () => void
+    onPeekEnter?: (e: PointerEvent) => void
+    onPeekLeave?: (e: PointerEvent) => void
+    onPeekFocusChange?: (focused: boolean) => void
     modal: (next: EditorTask) => void
   } = $props()
 
@@ -55,22 +69,33 @@
   let pillReady = $state(false)
   let navMounted = false
 
+  function syncNavPill(instant = false): void {
+    if (!navEl || !navPill) return
+    const active = navEl.querySelector<HTMLButtonElement>('.nav-item.current')
+    if (!active) return
+    const top = active.offsetTop
+    const height = active.offsetHeight
+    glideY(navPill, top, height, instant)
+    pillReady = true
+    navMounted = true
+  }
+
   $effect(() => {
     scope
+    floating
     library.collections
+    library.settings.counts
     navEl
     navPill
-    tick().then(() => {
-      if (!navEl || !navPill) return
-      const active = navEl.querySelector<HTMLButtonElement>('.nav-item.current')
-      if (!active) return
-      const navRect = navEl.getBoundingClientRect()
-      const btnRect = active.getBoundingClientRect()
-      const top = btnRect.top - navRect.top + navEl.scrollTop
-      glideY(navPill, top, btnRect.height, !navMounted)
-      pillReady = true
-      navMounted = true
-    })
+    tick().then(() => syncNavPill(!navMounted))
+  })
+
+  $effect(() => {
+    const el = navEl
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => syncNavPill(true))
+    ro.observe(el)
+    return () => ro.disconnect()
   })
 </script>
 
@@ -83,10 +108,28 @@
   </button>
 {/snippet}
 
-<aside {@attach appear('sidebar')} out:exit|global={'sidebar'} aria-label="Library navigation">
+<div
+  class={['sidebar-shell', { floating, pinning, overlay }]}
+  role="presentation"
+  in:panelIn|global={{ side: 'left', overlay, floating }}
+  out:panelOut|global={{ side: 'left', overlay, floating }}
+  onpointerenter={onPeekEnter}
+  onpointerleave={onPeekLeave}
+  onfocusin={() => onPeekFocusChange?.(true)}
+  onfocusout={e => {
+    if (!e.currentTarget.contains(e.relatedTarget instanceof Node ? e.relatedTarget : null)) {
+      onPeekFocusChange?.(false)
+    }
+  }}
+>
+<aside id="library-sidebar" aria-label="Library navigation">
   <header>
     <button class="brand" onclick={() => navigate('All pins')}><img src="/mark.svg" width="26" alt="" />Starlight</button>
-    <button class="icon" data-tip="Hide sidebar" aria-label="Hide sidebar" onclick={toggle}><PanelLeft size={17} /></button>
+    {#if floating}
+      <button class="icon" data-tip="Pin sidebar" aria-label="Pin sidebar" onclick={() => (onPin ? onPin() : toggle())}><PanelLeft size={17} /></button>
+    {:else}
+      <button class="icon" data-tip="Hide sidebar" aria-label="Hide sidebar" onclick={toggle}><PanelLeft size={17} /></button>
+    {/if}
   </header>
   <nav bind:this={navEl} class={{ 'pill-active': pillReady }}>
     <span class="nav-pill" bind:this={navPill} aria-hidden="true"></span>
@@ -114,10 +157,20 @@
   </nav>
   <button class="nav-item preferences" onclick={() => modal({ kind: 'settings' })}><Settings2 size={17} />Settings</button>
 </aside>
+</div>
 
 <style>
-  aside { width: var(--rail); flex: none; display: flex; flex-direction: column; padding: 0 12px 12px; height: 100%;
-    color: var(--ink-soft); background: var(--side); transition: background-color .18s ease, color .18s ease }
+  .sidebar-shell { position: absolute; z-index: 0; left: 8px; top: 8px; bottom: 8px; width: calc(var(--rail) - 8px);
+    transition: top .24s cubic-bezier(.22, 1, .36, 1), bottom .24s cubic-bezier(.22, 1, .36, 1), left .24s cubic-bezier(.22, 1, .36, 1) }
+  .sidebar-shell.floating, .sidebar-shell.pinning { z-index: 6 }
+  .sidebar-shell.floating { top: 56px; bottom: 14px; left: 10px }
+  .sidebar-shell.floating::before { content: ''; position: absolute; top: -18px; left: -10px; right: 0; height: 22px }
+  aside { width: 100%; display: flex; flex-direction: column; padding: 0 12px 12px 4px; height: 100%;
+    color: var(--ink-soft); background: var(--side); border: 1px solid transparent; border-radius: 0; box-shadow: none;
+    transition: background-color .22s ease, color .18s ease, border-radius .24s cubic-bezier(.22, 1, .36, 1),
+      border-color .22s ease, box-shadow .24s ease, padding .24s ease }
+  .sidebar-shell.floating aside { padding: 0 12px 12px; background: var(--popover);
+    backdrop-filter: blur(24px) saturate(1.3); border-color: var(--popover-border); border-radius: 13px; box-shadow: var(--shadow) }
   header, .brand, h2, .nav-item { display: flex; align-items: center }
   header { justify-content: space-between; min-height: 65px; padding-left: 8px }
   .brand { gap: 8px; font-size: var(--text-xl); font-weight: var(--weight-bold); letter-spacing: var(--track-tight); color: var(--ink) }
@@ -158,7 +211,11 @@
     .nav-item { height: 29px }
   }
   @media (max-width: 760px) {
-    aside { position: absolute; z-index: 7; left: 0; inset-block: 0; width: min(290px,85vw); box-shadow: var(--shadow) }
+    .sidebar-shell { position: absolute; z-index: 7; left: 0; top: 0; bottom: 0; width: min(290px, 85vw); transition: none }
+    aside { width: 100%; padding: 0 12px 12px; box-shadow: var(--shadow) }
     .nav-item { height: 38px; font-size: 15px }
+  }
+  @media (forced-colors: active) {
+    .sidebar-shell.floating aside { border: 1px solid ButtonBorder }
   }
 </style>
