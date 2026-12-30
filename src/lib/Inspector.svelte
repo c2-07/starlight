@@ -5,7 +5,7 @@
   } from './icons.ts'
   import { isPinUnavailable, parseTags, relatedPins } from './library.ts'
   import { thumbnailImage, thumbnailRatio } from './github.ts'
-  import { appear, exit, pop } from './motion.ts'
+  import { panelIn, panelOut, pop } from './motion.ts'
   import type { RectSnapshot } from './motion.ts'
   import Artwork from './Artwork.svelte'
   import Source from './Source.svelte'
@@ -14,6 +14,8 @@
   let {
     pin,
     library,
+    overlay = false,
+    previewing = '',
     inspect,
     close,
     preview,
@@ -30,6 +32,8 @@
   }: {
     pin: Pin
     library: Library
+    overlay?: boolean
+    previewing?: string
     inspect: (pin: Pin) => void
     close: () => void
     preview: (pin: Pin, origin?: RectSnapshot | null) => void
@@ -135,10 +139,11 @@
 
   function openPreview(): void {
     const rect = coverEl?.getBoundingClientRect()
+    const radius = coverEl ? parseFloat(getComputedStyle(coverEl).borderRadius) || 9 : 9
     preview(
       pin,
       rect && rect.width > 0 && rect.height > 0
-        ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+        ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height, radius }
         : null,
     )
   }
@@ -188,7 +193,8 @@
   }
 </script>
 
-<aside aria-label="Pin details" {@attach appear('inspector')} out:exit|global={'inspector'}>
+<div class="inspector-shell" in:panelIn|global={{ side: 'right', overlay }} out:panelOut|global={{ side: 'right', overlay }}>
+<aside aria-label="Pin details">
   <header>
     {#if expanded}
       <button class="icon" data-tip="Back" aria-label="Back to info" onclick={() => expanded = false}><ChevronLeft size={16} /></button>
@@ -205,7 +211,7 @@
         {/each}
       </div>
     {:else}
-      <button class="cover" bind:this={coverEl} data-pin-cover={pin.id} aria-label="Expand preview"
+      <button class={['cover', { 'previewing-source': previewing === pin.id }]} bind:this={coverEl} data-pin-cover={pin.id} aria-label="Expand preview"
         onclick={openPreview}
         style:aspect-ratio={1 / (coverRatio || thumbnailRatio(pin))}><Artwork {pin} eager onRatio={r => coverRatio = r} /></button>
       {#if palette.length}
@@ -311,10 +317,12 @@
       onclick={() => remove([pin.id])}><Trash2 size={17} /></button>
   </footer>
 </aside>
+</div>
 
 <style>
-  aside { width: clamp(278px, 21vw, 360px); min-width: 0; display: flex; flex-direction: column; background: var(--canvas);
-    color: var(--ink); flex: none; border-radius: var(--radius); box-shadow: var(--surface); margin-left: 8px; z-index: 3;
+  .inspector-shell { width: calc(clamp(278px, 21vw, 360px) + 8px); padding-left: 8px; flex: none; height: 100%; z-index: 3 }
+  aside { width: clamp(278px, 21vw, 360px); height: 100%; min-width: 0; display: flex; flex-direction: column; background: var(--canvas);
+    color: var(--ink); flex: none; border-radius: var(--radius); box-shadow: var(--surface);
     transition: background-color .18s ease, color .18s ease }
   header, footer, .source, .source a, h3, .chips, .chips button, .link, .palette { display: flex; align-items: center }
   header { padding: 0 12px 0 16px; min-height: 51px; font-weight: var(--weight-semibold); gap: 6px; font-size: var(--text-md) }
@@ -322,6 +330,7 @@
   .details { overflow-y: auto; flex: 1; padding: 0 15px 25px; scrollbar-width: thin; overflow-wrap: anywhere }
   .cover, .strip button, .related button { border-radius: 9px; display: block; width: 100%; overflow: hidden }
   .cover { max-height: 39dvh; box-shadow: 0 4px 13px #0002, 0 0 0 1px var(--tile-ring); cursor: zoom-in }
+  .cover.previewing-source { opacity: 0 }
   .palette { position: relative; width: fit-content; padding: 7px 15px; margin: -16px auto 0; gap: 8px;
     background: var(--popover); border: 1px solid var(--popover-border); border-radius: 12px; backdrop-filter: blur(16px); box-shadow: var(--shadow) }
   .palette button { width: 18px; height: 18px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line-strong) }
@@ -369,7 +378,8 @@
     outline: 2px solid var(--accent-ring); outline-offset: 0 }
   footer { justify-content: space-between; gap: 5px; padding: 10px 13px; border-top: 1px solid var(--line); color: var(--muted) }
   @media (max-width: 980px) {
-    aside { position: absolute; inset: 6px 6px 6px auto; width: min(360px, calc(100% - 12px)); box-shadow: var(--shadow); z-index: 6 }
+    .inspector-shell { position: absolute; inset: 6px 6px 6px auto; width: min(360px, calc(100% - 12px)); padding-left: 0; z-index: 6 }
+    aside { width: 100%; box-shadow: var(--shadow) }
     :global(.picking) .details { padding-bottom: 175px }
   }
 </style>
