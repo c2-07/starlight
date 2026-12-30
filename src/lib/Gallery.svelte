@@ -21,6 +21,7 @@
   let {
     pins,
     scope = '',
+    previewing = '',
     settings,
     current,
     selected,
@@ -33,6 +34,7 @@
   }: {
     pins: Pin[]
     scope?: string
+    previewing?: string
     settings: Settings
     current: string
     selected: string[]
@@ -56,15 +58,31 @@
   let lastScope = ''
   let lastView = ''
   let lastWidth = 0
+  let lastColumns = 0
   const day = (date: number): string => new Date(date).toLocaleDateString(undefined, { dateStyle: 'long' })
 
   $effect.pre(() => {
-    // Include sort, shape, column, caption and filter changes. Skip reflow on scope switches.
+    // Include sort, shape, column, caption and filter changes. Skip reflow on scope switches
+    // and smoothly breathe without fighting FLIP animations when a desktop sidebar slides width only.
     const { size, cards } = layout
-    if (!list && lastScope === scope && lastView === settings.view && lastWidth && size && cards.length) reflow(grid)
+    const cols = size > 0 ? Math.max(1, Math.round((width + settings.gap) / (size + settings.gap))) : 1
+    const widthChanged = lastWidth !== 0 && Math.abs(width - lastWidth) > 1
+    const columnsChanged = lastColumns !== 0 && cols !== lastColumns
+    if (
+      !list &&
+      lastScope === scope &&
+      lastView === settings.view &&
+      lastWidth &&
+      size &&
+      cards.length &&
+      (!widthChanged || columnsChanged)
+    ) {
+      reflow(grid)
+    }
     lastScope = scope
     lastView = settings.view
     lastWidth = width
+    lastColumns = cols
   })
 
   function open(event: MouseEvent, pin: Pin): void {
@@ -140,8 +158,9 @@
         <h2>{day(pin.date)}</h2>
       {/if}
       {const broken = $derived(!pending.includes(pin.id) && isPinUnavailable(pin))}
-      <article class={['row', { active: current === pin.id, selected: selected.includes(pin.id), unavailable: broken }]} {@attach reveal(i)}>
-        <button class="item" onclick={e => open(e, pin)}>
+      <article class={['row', { active: current === pin.id, selected: selected.includes(pin.id), unavailable: broken, 'previewing-source': previewing === pin.id }]} {@attach reveal(i)}>
+        <button class="item" onclick={e => open(e, pin)}
+          onkeydown={e => { if (e.key === ' ') { e.preventDefault(); e.stopPropagation(); preview(pin) } }}>
           <span class="thumb" data-pin-thumb={pin.id}><Artwork {pin} hidden={!settings.previews} onUnavailable={() => unavailable?.(pin)} /></span>
           <span class="row-text"><b>{pin.title}</b><span><Source source={pin.source} size={13} />{pin.source} · {timeAgo(pin.date)}{#if broken}<em class="row-status">Unavailable</em>{/if}</span></span>
           <span class="row-tags">{pin.tags.join(' · ')}</span>
@@ -155,12 +174,12 @@
       {const moving = $derived(drag?.id === pin.id)}
       {const broken = $derived(!pending.includes(pin.id) && isPinUnavailable(pin))}
       <article data-layout class={['tile', { moving, active: current === pin.id, selected: selected.includes(pin.id),
-        captioned: card.captionHeight > 0, unavailable: broken }]} style:width={`${layout.size}px`}
+        captioned: card.captionHeight > 0, unavailable: broken, 'previewing-source': previewing === pin.id }]} style:width={`${layout.size}px`}
         style:left={`${moving && drag ? drag.x : card.x}px`} style:top={`${moving && drag ? drag.y : card.y}px`}>
         {#key scope}
         <div class="inside" {@attach reveal(i)}>
           <button class="item" onclick={e => open(e, pin)} aria-label={`Inspect ${pin.title}`}
-            onkeydown={e => { if (e.key === ' ') { e.preventDefault(); preview(pin) } }}>
+            onkeydown={e => { if (e.key === ' ') { e.preventDefault(); e.stopPropagation(); preview(pin) } }}>
             <span class="image" data-pin-thumb={pin.id} style:height={`${card.imageHeight}px`}>
               <Artwork {pin} hidden={!settings.previews} eager={i < 21}
                 boxRatio={card.imageHeight / layout.size}
@@ -249,6 +268,9 @@
   .row-status { font-style: normal; font-size: var(--text-xs); font-weight: var(--weight-semibold); padding: 1px 6px;
     border-radius: 99px; background: var(--panel); color: var(--muted); margin-left: 2px }
   .row.unavailable .thumb { opacity: .78 }
+  .tile.previewing-source .image > :global(:not(.framed)) { opacity: 0 }
+  .tile.previewing-source .image :global(.media.framed .subject) { opacity: 0 }
+  .row.previewing-source .thumb { opacity: 0 }
   .tile .handle { top: 8px; left: calc(50% - 14px); opacity: .88; cursor: grab; touch-action: none }
   .tile.moving .handle { cursor: grabbing }
   .tile .favorite { height: 22px; width: 22px; opacity: 1; color: #ffd84d; background: var(--control-bg);
