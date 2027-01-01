@@ -99,7 +99,8 @@
   let current = $derived(library.pins.find((p) => p.id === details))
   let expanded = $derived(library.pins.find((p) => p.id === lightbox))
   let index = $derived(pins.findIndex((p) => p.id === lightbox))
-  let selection = $derived(pins.filter((p) => selected.includes(p.id)))
+  let selectedIds = $derived(new Set(selected))
+  let selection = $derived(pins.filter((p) => selectedIds.has(p.id)))
   let starred = $derived(selection.every((p) => p.favorite))
   let rail = $derived(mobile ? drawer : !collapsed)
   let docked = $derived(!mobile && !collapsed)
@@ -307,7 +308,7 @@
       const ids = pins.slice(Math.min(start, end), Math.max(start, end) + 1).map((p) => p.id)
       selected = [...new Set([...selected, ...ids])]
     } else {
-      selected = selected.includes(pin.id) ? selected.filter((id) => id !== pin.id) : [...selected, pin.id]
+      selected = selectedIds.has(pin.id) ? selected.filter((id) => id !== pin.id) : [...selected, pin.id]
     }
   }
 
@@ -832,7 +833,7 @@
       {/if}
       <div class="viewport" bind:this={viewport} onscroll={e => (scrolled = e.currentTarget.scrollTop > 4)}>
         {#if pins.length}
-          <Gallery {pins} {scope} previewing={lightbox} settings={library.settings} current={details} {selected} {pending} {select} {inspect} {preview} {change} unavailable={markUnavailable} />
+          <Gallery {pins} {scope} previewing={lightbox} settings={library.settings} current={details} {selectedIds} {pending} {select} {inspect} {preview} {change} unavailable={markUnavailable} />
         {:else}
           <div class="empty">
             {#if query || active.length}

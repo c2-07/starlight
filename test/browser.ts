@@ -2,6 +2,7 @@
 // fulfilled in memory from the build; no listener, Vite watcher or network API.
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { storageKey } from '../src/lib/library.ts'
 import { dockPlaceholders, PLACEHOLDER_INTERVAL_MS } from '../src/lib/command.ts'
 import type { Library, Pin } from '../src/lib/types.ts'
@@ -411,7 +412,31 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
   assert.equal(await delBtn.count(), 1)
   const delColor = await delBtn.evaluate((el) => getComputedStyle(el).color)
   assert.notEqual(delColor, 'rgb(32, 32, 34)')
+  if (!mobile) {
+    // Shift extends from the last click (2), even when a later card (4) is selected.
+    const ticks = page.locator('.tile .tick')
+    await ticks.nth(4).click()
+    await ticks.nth(2).click()
+    await ticks.nth(1).click({ modifiers: ['Shift'] })
+    await dock.getByText('4 selected').waitFor()
+    const pressed = await ticks.evaluateAll((buttons) =>
+      buttons.flatMap((button, i) => button.getAttribute('aria-pressed') === 'true' ? [i] : []),
+    )
+    assert.deepEqual(pressed, [0, 1, 2, 4])
+
+    // Export follows gallery order, independent of the order of clicks.
+    const [download] = await Promise.all([page.waitForEvent('download'), click('Export selection')])
+    const exported = JSON.parse(await readFile(await download.path(), 'utf8')) as Pick<Library, 'pins'>
+    const ids = await page.locator('.tile [data-pin-thumb]').evaluateAll((els) =>
+      els.map((el) => el.getAttribute('data-pin-thumb')),
+    )
+    assert.deepEqual(exported.pins.map((pin) => pin.id), pressed.map((i) => ids[i]))
+
+    await page.keyboard.press('Control+a')
+    assert.equal(await page.locator('.tile.selected').count(), await ticks.count())
+  }
   await dock.getByRole('button', { name: 'Clear selection' }).click()
+  assert.equal(await page.locator('.tile.selected').count(), 0)
   await dock.getByRole('button', { name: 'Open command center' }).waitFor()
   assert.ok(await dockHandle.evaluate((el) => el.isConnected && !el.classList.contains('selecting')))
 
