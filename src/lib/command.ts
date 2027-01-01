@@ -1,4 +1,4 @@
-import { inScope, isPinUnavailable, matches, parseLink, sources } from './library.ts'
+import { buildScopeIndex, createPinMatcher, inScope, parseLink, sources } from './library.ts'
 import { themes } from './themes.ts'
 import type {
   Collection,
@@ -213,22 +213,6 @@ function scorePin(pin: Pin, query: string, scope: string): number {
   return score
 }
 
-function visiblePool(library: Library, pending: readonly string[], includeTrash: boolean): Pin[] {
-  return library.pins.filter((pin) => {
-    if (pin.deleted && !includeTrash) return false
-    if (pin.deleted) return true
-    return library.settings.expired || pending.includes(pin.id) || !isPinUnavailable(pin)
-  })
-}
-
-function scopeCount(library: Library, key: string): number {
-  return library.pins.filter(
-    (pin) =>
-      inScope(pin, key) &&
-      (key === 'Trash' || library.settings.expired || !isPinUnavailable(pin)),
-  ).length
-}
-
 function orderedCollections(collections: Collection[]): Collection[] {
   return [
     ...collections.filter((c) => Boolean(c.pinned)),
@@ -263,7 +247,7 @@ function pinItem(pin: Pin, collections: Collection[], section: CommandSection, e
   }
 }
 
-function switchScopeItems(library: Library, currentScope: string): Array<{ item: CommandItem; keywords: string }> {
+function switchScopeItems(library: Library, currentScope: string, counts: ReadonlyMap<string, number>): Array<{ item: CommandItem; keywords: string }> {
   const items: Array<{ item: CommandItem; keywords: string }> = []
   for (const core of coreScopes) {
     items.push({
@@ -276,7 +260,7 @@ function switchScopeItems(library: Library, currentScope: string): Array<{ item:
         scope: core.scope,
         iconKey: core.iconKey,
         active: currentScope === core.scope,
-        count: scopeCount(library, core.scope),
+        count: counts.get(core.scope) ?? 0,
       },
       keywords: core.keywords,
     })
@@ -292,7 +276,7 @@ function switchScopeItems(library: Library, currentScope: string): Array<{ item:
         scope: collection.id,
         iconKey: collection.icon || 'folder',
         active: currentScope === collection.id,
-        count: scopeCount(library, collection.id),
+        count: counts.get(collection.id) ?? 0,
       },
       keywords: `switch go open collection folder ${collection.name}`,
     })
@@ -308,7 +292,7 @@ function switchScopeItems(library: Library, currentScope: string): Array<{ item:
         scope: source,
         source,
         active: currentScope === source,
-        count: scopeCount(library, source),
+        count: counts.get(source) ?? 0,
       },
       keywords: `switch go open source platform ${source}`,
     })
@@ -425,11 +409,10 @@ function matchingPins(
   library: Library,
   scope: string,
   query: string,
-  pending: readonly string[],
+  pool: Pin[],
 ): Pin[] {
-  const pool = visiblePool(library, pending, scope === 'Trash')
   return pool
-    .filter((pin) => matches(pin, query, library.collections))
+    .filter(createPinMatcher(query, library.collections))
     .sort((a, b) => {
       if (scope === 'Trash' && Boolean(a.deleted) !== Boolean(b.deleted)) {
         return a.deleted ? -1 : 1
@@ -442,15 +425,16 @@ function matchingPins(
 export function buildCommandItems(ctx: CommandBuildContext): CommandItem[] {
   const { input, library, scope, pending = [] } = ctx
   const trimmed = input.trim()
+  const { counts, visible } = buildScopeIndex(library, pending, Boolean(trimmed) && scope === 'Trash')
 
   if (!trimmed) {
     const actions = actionItems(ctx)
     const primaryActions = actions.filter((entry) => entry.item.section === 'Actions').map((e) => e.item)
     const moreActions = actions.filter((entry) => entry.item.section === 'More').map((e) => e.item)
-    const scopes = switchScopeItems(library, scope).map((e) => e.item)
+    const scopes = switchScopeItems(library, scope, counts).map((e) => e.item)
     const views = switchViewItems(library).map((e) => e.item)
     const themeItems = switchThemeItems(library).map((e) => e.item)
-    const recentPins = visiblePool(library, pending, false)
+    const recentPins = visible
       .sort((a, b) => b.date - a.date)
       .slice(0, 5)
       .map((pin) => pinItem(pin, library.collections, 'Recent pins'))
@@ -501,7 +485,7 @@ export function buildCommandItems(ctx: CommandBuildContext): CommandItem[] {
         },
       )
     }
-    const related = matchingPins(library, scope, trimmed, pending)
+    const related = matchingPins(library, scope, trimmed, visible)
       .filter((pin) => !duplicate || pin.id !== duplicate.id)
       .slice(0, 6)
       .map((pin) => pinItem(pin, library.collections, 'Pins'))
@@ -519,20 +503,18 @@ export function buildCommandItems(ctx: CommandBuildContext): CommandItem[] {
         url: trimmed,
       },
     ]
-    const matchedPins = matchingPins(library, scope, trimmed, pending)
+    const matchedPins = matchingPins(library, scope, trimmed, visible)
       .slice(0, 6)
       .map((pin) => pinItem(pin, library.collections, 'Pins'))
     return [...result, ...matchedPins]
   }
 
-  const allMatches = matchingPins(library, scope, trimmed, pending)
+  const allMatches = matchingPins(library, scope, trimmed, visible)
   const pinResults = allMatches
     .slice(0, 12)
     .map((pin) => pinItem(pin, library.collections, 'Pins'))
 
-  const currentScopeMatchCount = visiblePool(library, pending, scope === 'Trash').filter(
-    (pin) => inScope(pin, scope) && matches(pin, trimmed, library.collections),
-  ).length
+  const currentScopeMatchCount = allMatches.filter((pin) => inScope(pin, scope)).length
 
   const scoredActions = actionItems(ctx)
     .map((entry) => ({ item: entry.item, ...matchesCommand(entry.item.title, entry.keywords, trimmed) }))
@@ -540,7 +522,7 @@ export function buildCommandItems(ctx: CommandBuildContext): CommandItem[] {
     .sort((a, b) => b.score - a.score)
 
   const scoredSwitches = [
-    ...switchScopeItems(library, scope),
+    ...switchScopeItems(library, scope, counts),
     ...switchViewItems(library),
     ...switchThemeItems(library),
   ]
