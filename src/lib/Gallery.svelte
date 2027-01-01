@@ -177,6 +177,7 @@
       {const broken = $derived(!pending.includes(pin.id) && isPinUnavailable(pin))}
       <article data-layout class={['tile', { moving, active: current === pin.id, selected: chosen,
         captioned: card.captionHeight > 0, unavailable: broken, 'previewing-source': previewing === pin.id }]} style:width={`${layout.size}px`}
+        style:contain-intrinsic-height={`${card.imageHeight + card.captionHeight}px`}
         style:left={`${moving && drag ? drag.x : card.x}px`} style:top={`${moving && drag ? drag.y : card.y}px`}>
         {#key scope}
         <div class="inside" {@attach reveal(i)}>
@@ -226,6 +227,8 @@
 <style>
   .gallery { position: relative; width: 100%; isolation: isolate }
   .tile { position: absolute; top: 0; left: 0; border-radius: 10px; overflow: hidden; background: var(--tile-bg);
+    /* cardLayout supplies the full height even when the browser skips the contents. */
+    content-visibility: auto;
     container-type: inline-size; container-name: tile;
     box-shadow: 0 0 0 1px var(--tile-ring); transition: box-shadow .2s, background-color .18s }
   .captioned { background: var(--elevated); box-shadow: var(--tile-captioned-shadow) }

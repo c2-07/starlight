@@ -537,7 +537,8 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
   await cmdInput.fill('github.com/vitejs/vite')
   await cmdInput.press('Enter')
   await cmdDialog.waitFor({ state: 'detached' })
-  await page.getByRole('button', { name: 'Inspect Vite' }).waitFor()
+  // Wait for enrichment to finish writing storage. The fallback "Inspect vitejs/vite" also matches a substring.
+  await page.getByRole('button', { name: 'Inspect Vite', exact: true }).waitFor()
   await page.evaluate((key) => {
     const lib = JSON.parse(localStorage.getItem(key) || '{}') as Library
     lib.pins = lib.pins.filter((p) => p.key !== 'https://github.com/vitejs/vite')
@@ -666,6 +667,28 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
     'daylight',
   )
   await escape()
+
+  // A distant card must reserve its caption before focus scrolls it into view.
+  await page.evaluate((key) => {
+    const lib = JSON.parse(localStorage.getItem(key) || '{}') as Library
+    Object.assign(lib.settings, { columns: 3, titles: true, previews: false })
+    localStorage.setItem(key, JSON.stringify(lib))
+  }, storageKey)
+  await page.reload()
+  const distant = page.locator('.tile').last()
+  await distant.waitFor()
+  const reserved = await distant.boundingBox()
+  assert.ok(reserved && reserved.y > height)
+  const item = distant.locator('.item')
+  await item.focus()
+  const focused = await item.boundingBox()
+  assert.ok(focused && focused.y < height && focused.y + focused.height > 0)
+  // The reveal animation scales the item without changing its layout height.
+  assert.equal(await item.evaluate((el) => el.clientHeight), reserved.height)
+  await page.keyboard.press('Space')
+  await page.locator('dialog[aria-label^="Preview "]').waitFor()
+  await escape()
+  await page.locator('dialog[aria-label^="Preview "]').waitFor({ state: 'detached' })
 
   await page.close()
   console.log(`Chrome ${width}×${height} passed`)
