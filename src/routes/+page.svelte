@@ -212,6 +212,7 @@
       failure = 'Could not load this library. Check browser storage permissions and available space. Existing data was left untouched.'
     }
     return () => {
+      flushDmPreviews()
       clearTimeout(timer)
       clearPeekTimers()
       clearTimeout(pinTimer)
@@ -375,8 +376,43 @@
     if (pin && changed) enrich(pin)
     notify(message)
   }
-  async function enrich(pin: Pin): Promise<void> {
-    pending = [...pending, pin.id]
+  type PreviewResult = { pin: Pin; data: PreviewMetadata }
+  const dmPreviews = new Map<string, PreviewResult>()
+  const previewRequests = new Map<string, symbol>()
+  let previewTimer: ReturnType<typeof setTimeout> | undefined
+
+  function flushDmPreviews(): void {
+    clearTimeout(previewTimer)
+    previewTimer = undefined
+    if (!dmPreviews.size) return
+    applyPreviews(dmPreviews)
+    dmPreviews.clear()
+  }
+
+  function applyPreviews(results: Map<string, PreviewResult>): void {
+    pending = pending.filter((id) => !results.has(id))
+    const hidden = new Set<string>()
+    const nextPins = library.pins.map((pin) => {
+      const result = results.get(pin.id)
+      if (!result || pin.url !== result.pin.url) return pin
+      const updated = withPreview(pin, result.pin, result.data)
+      if (!library.settings.expired && scope !== 'Trash' && isPinUnavailable(updated)) hidden.add(pin.id)
+      return updated
+    })
+    if (!persist({ ...library, pins: nextPins })) return
+    if (hidden.size) {
+      selected = selected.filter((id) => !hidden.has(id))
+      if (hidden.has(details)) details = ''
+      notify('Expired or invalid link hidden — toggle Expired links in menu to view')
+    }
+  }
+
+  async function enrich(pin: Pin, fromDm = false): Promise<void> {
+    // A manual refresh or URL edit supersedes both in-flight and queued results.
+    dmPreviews.delete(pin.id)
+    const request = Symbol()
+    previewRequests.set(pin.id, request)
+    if (!pending.includes(pin.id)) pending = [...pending, pin.id]
     let data: PreviewMetadata = {}
     try {
       const response = await fetch('/api/preview', {
@@ -385,18 +421,18 @@
         body: pin.url,
         signal: AbortSignal.timeout(9000),
       })
-      if (response.ok) data = (await response.json()) as PreviewMetadata
+      if (response.ok) data = (await response.json()) ?? {}
     } catch {
       /* Local link and fallback title are already saved. */
     }
-    pending = pending.filter((id) => id !== pin.id)
-    const nextPins = library.pins.map((p) => withPreview(p, pin, data))
-    if (!persist({ ...library, pins: nextPins })) return
-    const updated = nextPins.find((p) => p.id === pin.id)
-    if (updated && !library.settings.expired && scope !== 'Trash' && isPinUnavailable(updated)) {
-      selected = selected.filter((id) => id !== pin.id)
-      if (details === pin.id) details = ''
-      notify('Expired or invalid link hidden — toggle Expired links in menu to view')
+    if (previewRequests.get(pin.id) !== request) return
+    previewRequests.delete(pin.id)
+    if (fromDm) {
+      dmPreviews.set(pin.id, { pin, data })
+      // Start once per burst so slow responses cannot delay earlier results.
+      previewTimer ??= setTimeout(flushDmPreviews, 50)
+    } else {
+      applyPreviews(new Map([[pin.id, { pin, data }]]))
     }
   }
   async function importCaptured(items: CapturedItem[]): Promise<void> {
@@ -444,7 +480,7 @@
             : `Captured ${added.length} pins from Instagram DMs`,
         )
         for (const pin of added) {
-          if (!pin.image && pin.source !== 'GitHub') enrich(pin)
+          if (!pin.image && pin.source !== 'GitHub') enrich(pin, true)
         }
       }
     }
@@ -683,7 +719,7 @@
 </script>
 
 <svelte:head><title>{heading} · Starlight</title></svelte:head>
-<svelte:window onkeydown={keydown} onpaste={paste} onstorage={sync} onresize={() => syncSegPill(true)}
+<svelte:window onpagehide={flushDmPreviews} onkeydown={keydown} onpaste={paste} onstorage={sync} onresize={() => syncSegPill(true)}
   onpointermove={e => {
     if (e.pointerType === 'touch') return
     if (suppressPeek && e.clientX > 56) suppressPeek = false
