@@ -344,15 +344,17 @@ export function withPreview(pin: Pin, original: Pin, metadata: PreviewMetadata):
 }
 
 export function relatedPins(library: Library, pin: Pin): Pin[] {
-  return library.pins
-    .filter((p) => p.id !== pin.id && !p.deleted && (library.settings.expired || !isPinUnavailable(p)))
-    .map((p) => ({
-      pin: p,
-      score:
-        p.tags.filter((t) => pin.tags.includes(t)).length * 2 +
-        p.collections.filter((id) => pin.collections.includes(id)).length,
-    }))
-    .filter((item) => item.score)
+  const related: { pin: Pin; score: number }[] = []
+  for (const candidate of library.pins) {
+    if (candidate.id === pin.id || candidate.deleted) continue
+
+    let score = 0
+    for (const tag of candidate.tags) if (pin.tags.includes(tag)) score += 2
+    for (const id of candidate.collections) if (pin.collections.includes(id)) score++
+    if (!score || (!library.settings.expired && isPinUnavailable(candidate))) continue
+    related.push({ pin: candidate, score })
+  }
+  return related
     .sort((a, b) => b.score - a.score)
     .map((item) => item.pin)
 }
