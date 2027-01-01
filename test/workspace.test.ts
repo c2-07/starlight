@@ -277,6 +277,24 @@ test('isPinUnavailable catches invalid, limited, blocked, and expired pins witho
   )
 })
 
+test('relatedPins weights tags twice, preserves ties and skips validation for unrelated pins', () => {
+  const library = examples()
+  const pin = { ...library.pins[0], tags: ['shared'], collections: ['a', 'b'] }
+  const one = { ...pin, id: 'one', tags: [], collections: ['a'] }
+  const two = { ...one, id: 'two', collections: ['a', 'b'] }
+  const tag = { ...pin, id: 'tag', collections: [] }
+  const unrelated = {
+    ...one,
+    id: 'unrelated',
+    collections: [],
+    get url(): string {
+      throw new Error('Unrelated pins should skip URL validation')
+    },
+  }
+  const pins = [pin, one, unrelated, two, tag, { ...pin, id: 'deleted', deleted: true }]
+  assert.deepEqual(relatedPins({ ...library, pins, settings: defaults }, pin), [two, tag, one])
+})
+
 test('findPins and relatedPins hide expired/invalid pins by default and honor settings.expired', () => {
   const now = Date.UTC(2026, 11, 30)
   const base = { ...examples(), settings: { ...defaults, expired: false } }
