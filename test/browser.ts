@@ -512,7 +512,8 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
   await cmdInput.fill('github.com/vitejs/vite')
   await cmdInput.press('Enter')
   await cmdDialog.waitFor({ state: 'detached' })
-  await page.getByRole('button', { name: 'Inspect Vite' }).waitFor()
+  // Wait for enrichment to finish writing storage. The fallback "Inspect vitejs/vite" also matches a substring.
+  await page.getByRole('button', { name: 'Inspect Vite', exact: true }).waitFor()
   await page.evaluate((key) => {
     const lib = JSON.parse(localStorage.getItem(key) || '{}') as Library
     lib.pins = lib.pins.filter((p) => p.key !== 'https://github.com/vitejs/vite')
