@@ -421,6 +421,8 @@ interface GraphMessageDetail {
   }
 }
 
+const MESSAGE_BATCH_SIZE = 4
+
 // Pull recent Instagram DMs directly via Instagram API with Instagram Login Conversations API.
 export async function syncInstagramConversations(
   options: ProcessWebhookOptions & { maxConversations?: number; maxMessagesPerConversation?: number } = {},
@@ -446,26 +448,43 @@ export async function syncInstagramConversations(
   const candidates: MessageCandidate[] = []
   const seen = new Set<string>()
 
+  let throttled = false
+  async function readMessage({ id }: { id?: string }) {
+    if (!id || signal.aborted) return null
+    const msgUrl = `https://graph.instagram.com/${INSTAGRAM_API_VERSION}/${encodeURIComponent(id)}?fields=id,created_time,from,message,shares,attachments&access_token=${encodeURIComponent(token)}`
+    const res = await fetch(msgUrl, { headers, signal }).catch(() => null)
+    if (!res?.ok) {
+      if (res?.status === 429) throttled = true
+      await res?.body?.cancel()
+      return null
+    }
+    return { id, detail: (await res.json()) as GraphMessageDetail }
+  }
+
   for (const conv of conversations) {
+    if (signal.aborted || throttled) break
     if (!conv.id) continue
     const convUrl = `https://graph.instagram.com/${INSTAGRAM_API_VERSION}/${encodeURIComponent(conv.id)}?fields=messages&access_token=${encodeURIComponent(token)}`
     const convRes = await fetch(convUrl, { headers, signal }).catch(() => null)
     if (!convRes?.ok) {
       await convRes?.body?.cancel()
+      if (convRes?.status === 429) break
       continue
     }
     const convJson = (await convRes.json()) as ConversationMessagesResponse
     const messages = (convJson.messages?.data || []).slice(0, maxMessages)
 
-    for (const msg of messages) {
-      if (!msg.id) continue
-      const msgUrl = `https://graph.instagram.com/${INSTAGRAM_API_VERSION}/${encodeURIComponent(msg.id)}?fields=id,created_time,from,message,shares,attachments&access_token=${encodeURIComponent(token)}`
-      const msgRes = await fetch(msgUrl, { headers, signal }).catch(() => null)
-      if (!msgRes?.ok) {
-        await msgRes?.body?.cancel()
-        continue
+    // Keep conversation priority and apply dedupe in Graph order, even when reads finish out of order.
+    const details: Array<{ id: string; detail: GraphMessageDetail }> = []
+    for (let i = 0; i < messages.length && !signal.aborted && !throttled; i += MESSAGE_BATCH_SIZE) {
+      const batch = messages.slice(i, i + MESSAGE_BATCH_SIZE)
+      const results = await Promise.all(batch.map(readMessage))
+      for (const result of results) {
+        if (result) details.push(result)
       }
-      const detail = (await msgRes.json()) as GraphMessageDetail
+    }
+
+    for (const { id, detail } of details) {
       const timestamp = detail.created_time ? Date.parse(detail.created_time) || Date.now() : Date.now()
       const senderId = String(detail.from?.id || '')
       const senderUsername = detail.from?.username || ''
@@ -482,7 +501,7 @@ export async function syncInstagramConversations(
         if (!key || seen.has(key)) return
         seen.add(key)
         candidates.push({
-          mid: String(detail.id || msg.id),
+          mid: String(detail.id || id),
           senderId,
           senderUsername,
           recipientId: igId,
