@@ -4,7 +4,7 @@
     GalleryVerticalEnd, Rows2, List, LayoutDashboard, Check, ArrowUpDown, Type, Tags, Image,
     AlignLeft, Columns3, MoveHorizontal, RotateCcw, SlidersHorizontal, Link2Off,
   } from './icons.ts'
-  import { sources, defaults } from './library.ts'
+  import { coreSources, sources, viewDefaults } from './library.ts'
   import { themes } from './themes.ts'
   import { appear, exit } from './motion.ts'
   import type { CardShape, Filters, Pin, Settings, SortOrder, SourceName, ThemeId, ViewMode } from './types.ts'
@@ -58,8 +58,11 @@
   ]
   const uniqueTypes = (): string[] => [...new Set(pins.map((p) => p.type))].sort()
   const uniqueTags = (): string[] => [...new Set(pins.flatMap((p) => p.tags))].sort()
+  const visibleSources = $derived(
+    sources.filter((s) => coreSources.includes(s) || pins.some((p) => !p.deleted && p.source === s)),
+  )
   const filterFields = $derived<[FilterKey, string, readonly string[]][]>([
-    ['source', 'Source', sources],
+    ['source', 'Source', visibleSources],
     ['type', 'Type', uniqueTypes()],
     ['tag', 'Tag', uniqueTags()],
     ['date', 'Saved', ['Today', 'Last 7 days', 'Last 30 days']],
@@ -184,7 +187,7 @@
       {/each}
     </div>
     <hr />
-    <button onclick={() => { previewTheme?.(null); update(defaults) }}><RotateCcw size={15} />Reset view</button>
+    <button onclick={() => { previewTheme?.(null); update(viewDefaults) }}><RotateCcw size={15} />Reset view</button>
   {/if}
 </section>
 

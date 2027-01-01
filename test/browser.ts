@@ -2,7 +2,7 @@
 // fulfilled in memory from the build; no listener, Vite watcher or network API.
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
-import { storageKey } from '../src/lib/library.ts'
+import { defaults, storageKey } from '../src/lib/library.ts'
 import { dockPlaceholders, PLACEHOLDER_INTERVAL_MS } from '../src/lib/command.ts'
 import type { Library, Pin } from '../src/lib/types.ts'
 
@@ -35,27 +35,114 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
   })
   page.setDefaultTimeout(5000)
   page.on('pageerror', (error) => errors.push(error.message))
+  const emptyIntegrations = {
+    instagram: {
+      configured: false,
+      oauthConfigured: false,
+      hasVerifyToken: false,
+      hasAppSecret: false,
+      hasAccessToken: false,
+      autoReply: false,
+      account: { connected: false },
+    },
+    telegram: {
+      configured: false,
+      hasSecretToken: false,
+      allowedChatIds: [],
+      autoReply: false,
+    },
+    discord: {
+      configured: false,
+      hasBotToken: false,
+      hasPublicKey: false,
+      channels: [],
+    },
+    sync: {
+      hasGithubToken: false,
+      redditFeedConfigured: false,
+      hasRedditToken: false,
+      hasYoutubeApiKey: false,
+    },
+    capture: {
+      token: 'sl_cap_testtoken000000000000',
+      enabled: true,
+    },
+  }
   await page.route('**/*', (route) => {
     const url = route.request().url()
     if (!url.startsWith(root)) return route.abort()
     if (url === root) return route.fulfill({ contentType: 'text/html', body: html })
     if (url === root + 'api/preview') {
       const body = route.request().postData() || ''
+      if (body.includes('example.com')) {
+        return route.fulfill({
+          json: {
+            title: 'Example Guide',
+            description: 'Universal web link',
+            meta: { domain: 'example.com' },
+          },
+        })
+      }
+      if (body.includes('news.ycombinator.com')) {
+        return route.fulfill({
+          json: {
+            title: 'Show HN: Starlight',
+            description: 'Fast personal library',
+            meta: { points: 245, comments: 88, domain: 'svelte.dev', author: 'pg' },
+          },
+        })
+      }
+      if (body.includes('discord.gg')) {
+        return route.fulfill({
+          json: {
+            title: 'Svelte Discord',
+            description: 'Official Svelte server',
+            meta: { online: 420, members: 2500, domain: 'discord.com' },
+          },
+        })
+      }
+      if (body.includes('open.spotify.com')) {
+        return route.fulfill({
+          json: {
+            title: 'Midnight City',
+            meta: {
+              mediaKind: 'track',
+              embedUrl: 'https://open.spotify.com/embed/track/4cOdK2wGLETKBW3PvgPWqT',
+            },
+          },
+        })
+      }
       return route.fulfill({ json: { title: body.includes('vitejs/vite') ? 'Vite' : 'SvelteKit' } })
+    }
+    if (url === root + 'api/library') {
+      if (route.request().method() === 'PUT') {
+        return route.fulfill({ json: { ok: true, updatedAt: Date.now() } })
+      }
+      return route.fulfill({ json: { library: null } })
+    }
+    if (url === root + 'api/integrations') {
+      if (route.request().method() === 'POST') {
+        return route.fulfill({ json: { ok: true, config: emptyIntegrations } })
+      }
+      return route.fulfill({ json: emptyIntegrations })
+    }
+    if (url === root + 'api/capture/inbox') {
+      if (route.request().method() === 'POST') {
+        return route.fulfill({ json: { ok: true, removed: 0 } })
+      }
+      return route.fulfill({ json: { items: [] } })
+    }
+    if (url === root + 'api/capture/stream') {
+      return route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': keepalive\n\n' })
+    }
+    if (url === root + 'api/media/cache') {
+      return route.fulfill({ json: { cachedImage: null } })
     }
     if (url === root + 'api/instagram/inbox') {
       return route.fulfill({
         json: {
           items: [],
-          config: {
-            configured: false,
-            oauthConfigured: false,
-            hasVerifyToken: false,
-            hasAppSecret: false,
-            hasAccessToken: false,
-            autoReply: false,
-            account: { connected: false },
-          },
+          config: emptyIntegrations.instagram,
         },
       })
     }
@@ -367,7 +454,7 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
   await dockTrigger.click()
   await cmdDialog.getByRole('option', { name: /Add pin/i }).first().click()
   await cmdDialog.getByRole('button', { name: 'Back to search' }).waitFor()
-  await cmdDialog.getByLabel('Pin link').fill('example.com')
+  await cmdDialog.getByLabel('Pin link').fill('http://127.0.0.1')
   await cmdDialog.getByRole('button', { name: 'Save pin' }).click()
   await cmdDialog.getByRole('alert').waitFor()
   await escape()
@@ -467,17 +554,29 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
   await click('Close inspector')
   await page.locator('aside[aria-label="Pin details"]').waitFor({ state: 'detached' })
 
-  // Verify tabbed Settings modal (General, Instagram DM, Data & Shortcuts).
+  // Verify tabbed Settings modal (General, Integrations, Data & Shortcuts).
   if (mobile) await click('Show sidebar')
   await click('Settings')
   const tablist = page.getByRole('tablist', { name: 'Settings sections' })
   assert.equal(await tablist.getByRole('tab').count(), 3)
   await page.getByRole('button', { name: /Sidebar counts/i }).click()
   await page.getByRole('button', { name: /Sidebar counts/i }).click()
-  await tablist.getByRole('tab', { name: 'Instagram DM' }).click()
+  await tablist.getByRole('tab', { name: 'Integrations' }).click()
+  await page.getByText('Instagram DM capture').waitFor()
+  const providerTabs = page.getByRole('tablist', { name: 'Integration providers' })
+  await providerTabs.getByRole('tab', { name: 'Telegram' }).click()
+  await page.getByText('Telegram bot capture').waitFor()
+  await providerTabs.getByRole('tab', { name: 'Discord' }).click()
+  await page.getByText('Discord capture').waitFor()
+  await providerTabs.getByRole('tab', { name: 'Sync' }).click()
+  await page.getByText('GitHub Stars').waitFor()
+  await providerTabs.getByRole('tab', { name: 'Capture API' }).click()
+  await page.getByText('Capture API & Shortcuts').waitFor()
+  await providerTabs.getByRole('tab', { name: 'Instagram' }).click()
   await page.getByText('Instagram DM capture').waitFor()
   await tablist.getByRole('tab', { name: 'Data & Shortcuts' }).click()
   await page.getByText('Keyboard shortcuts').waitFor()
+  await page.getByRole('button', { name: 'Import JSON or Bookmarks HTML' }).waitFor()
   await click('Close')
   await page.locator('dialog[aria-label="Library settings"]').waitFor({ state: 'detached' })
   await page.locator('.tick').nth(0).click()
@@ -488,7 +587,7 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
   assert.ok((await pins()).slice(0, 2).every((p) => p.tags.includes('research')))
   await dockTrigger.click()
   await cmdDialog.getByRole('option', { name: /Add pin/i }).first().click()
-  await cmdDialog.getByLabel('Pin link').fill('example.com')
+  await cmdDialog.getByLabel('Pin link').fill('http://127.0.0.1')
   await cmdDialog.getByRole('button', { name: 'Save pin' }).click()
   await cmdDialog.getByRole('alert').waitFor()
   await cmdDialog.getByLabel('Pin link').fill('github.com/sveltejs/kit')
@@ -505,7 +604,7 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
   await click('Restore SvelteKit')
   assert.equal((await pins())[0].deleted, false)
 
-  // Verify direct URL paste add via Command Center.
+  // Verify direct URL paste add via Command Center, including universal Web link and RichCard source.
   if (mobile) await click('Show sidebar')
   await click('All pins')
   await dockTrigger.click()
@@ -513,9 +612,28 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
   await cmdInput.press('Enter')
   await cmdDialog.waitFor({ state: 'detached' })
   await page.getByRole('button', { name: 'Inspect Vite' }).waitFor()
+  if (!mobile) {
+    await dockTrigger.click()
+    await cmdInput.fill('https://example.com/guide')
+    await cmdInput.press('Enter')
+    await cmdDialog.waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: 'Inspect Example Guide' }).waitFor()
+
+    await dockTrigger.click()
+    await cmdInput.fill('https://news.ycombinator.com/item?id=42000001')
+    await cmdInput.press('Enter')
+    await cmdDialog.waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: 'Inspect Show HN: Starlight' }).waitFor()
+    await page.locator('.tile .rich[data-source="Hacker News"]').waitFor()
+  }
   await page.evaluate((key) => {
     const lib = JSON.parse(localStorage.getItem(key) || '{}') as Library
-    lib.pins = lib.pins.filter((p) => p.key !== 'https://github.com/vitejs/vite')
+    lib.pins = lib.pins.filter(
+      (p) =>
+        p.key !== 'https://github.com/vitejs/vite' &&
+        p.key !== 'https://example.com/guide' &&
+        p.key !== 'hn:42000001',
+    )
     localStorage.setItem(key, JSON.stringify(lib))
   }, storageKey)
   await page.reload()
@@ -641,6 +759,333 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
     'daylight',
   )
   await escape()
+
+  // Verify scroll-hide navbar (both desktop and mobile).
+  const bar = page.locator('header.bar')
+  const viewportEl = page.locator('.viewport')
+  const initialMaxScroll = await viewportEl.evaluate((el) => el.scrollHeight - el.clientHeight)
+  if (initialMaxScroll < 110) {
+    await click('View options')
+    await click('List')
+    await page.locator('.row').first().waitFor()
+    await escape()
+  }
+  await viewportEl.evaluate((el) => el.scrollTo(0, 0))
+  await page.waitForTimeout(80)
+  await viewportEl.evaluate(async (el) => {
+    const max = el.scrollHeight - el.clientHeight
+    const target = Math.min(260, max)
+    for (let y = 30; y <= target; y += 30) {
+      el.scrollTop = y
+      el.dispatchEvent(new Event('scroll'))
+      await new Promise((r) => setTimeout(r, 16))
+    }
+    el.scrollTop = target
+    el.dispatchEvent(new Event('scroll'))
+  })
+  await page.waitForFunction(() => document.querySelector('header.bar')?.classList.contains('hidden'))
+  await page.waitForTimeout(320)
+  const hiddenBarBox = await bar.boundingBox()
+  assert.ok(hiddenBarBox && hiddenBarBox.y < 0)
+
+  // Scroll up by 40px reveals navbar.
+  await viewportEl.evaluate(async (el) => {
+    const start = el.scrollTop
+    el.scrollTop = Math.max(0, start - 20)
+    el.dispatchEvent(new Event('scroll'))
+    await new Promise((r) => setTimeout(r, 16))
+    el.scrollTop = Math.max(0, start - 48)
+    el.dispatchEvent(new Event('scroll'))
+  })
+  await page.waitForFunction(() => !document.querySelector('header.bar')?.classList.contains('hidden'))
+  await page.waitForTimeout(320)
+  const revealedBarBox = await bar.boundingBox()
+  assert.ok(revealedBarBox && revealedBarBox.y >= 0)
+
+  if (!mobile) {
+    // Re-hide navbar, then reveal by hovering top edge of <main>.
+    await viewportEl.evaluate(async (el) => {
+      const start = el.scrollTop
+      const target = Math.min(start + 120, el.scrollHeight - el.clientHeight)
+      for (let y = start + 30; y <= target; y += 30) {
+        el.scrollTop = y
+        el.dispatchEvent(new Event('scroll'))
+        await new Promise((r) => setTimeout(r, 16))
+      }
+      el.scrollTop = target
+      el.dispatchEvent(new Event('scroll'))
+    })
+    await page.waitForFunction(() => document.querySelector('header.bar')?.classList.contains('hidden'))
+    await page.waitForTimeout(260)
+    const mainRect = await page.locator('main').boundingBox()
+    assert.ok(mainRect)
+    await page.mouse.move(mainRect.x + 220, mainRect.y + 4)
+    await page.waitForFunction(() => !document.querySelector('header.bar')?.classList.contains('hidden'))
+  }
+  await viewportEl.evaluate((el) => el.scrollTo(0, 0))
+
+  // Verify macOS-natural left-edge intent engine on desktop.
+  if (!mobile) {
+    await click('Hide sidebar')
+    await page.locator('.sidebar-shell').waitFor({ state: 'detached' })
+    await page.waitForTimeout(320)
+
+    // Vertical sweep along x = 7 should NOT open floating sidebar during active motion.
+    await page.mouse.move(7, 140)
+    for (let y = 175; y <= 560; y += 35) {
+      await page.mouse.move(7, y)
+      await page.waitForTimeout(16)
+    }
+    await page.waitForTimeout(240)
+    assert.equal(await page.locator('.sidebar-shell').count(), 0)
+    await page.mouse.move(300, 380)
+    await page.waitForTimeout(40)
+
+    // Hovering at x = 32 (over card edge, outside 22px left gutter) should NOT open floating sidebar.
+    await page.mouse.move(32, 380)
+    await page.waitForTimeout(260)
+    assert.equal(await page.locator('.sidebar-shell').count(), 0)
+
+    // Hovering in the empty left gutter (x = 16) reveals floating sidebar.
+    await page.mouse.move(16, 380)
+    await page.locator('.sidebar-shell.floating').waitFor()
+    await page.mouse.move(700, 380)
+    await page.locator('.sidebar-shell').waitFor({ state: 'detached' })
+
+    // Dragging with pointer down into left edge should NOT open floating sidebar.
+    await page.mouse.move(150, 380)
+    await page.mouse.down()
+    for (let x = 120; x >= 2; x -= 20) {
+      await page.mouse.move(x, 380)
+      await page.waitForTimeout(16)
+    }
+    await page.waitForTimeout(260)
+    assert.equal(await page.locator('.sidebar-shell').count(), 0)
+    await page.mouse.up()
+    await page.mouse.move(300, 380)
+    await page.waitForTimeout(60)
+
+    // Deliberate horizontal leftward slide into edge reveals floating sidebar.
+    for (let x = 222; x >= 2; x -= 22) {
+      await page.mouse.move(x, 380)
+      await page.waitForTimeout(16)
+    }
+    await page.locator('.sidebar-shell.floating').waitFor()
+    await page.mouse.move(700, 380)
+    await page.locator('.sidebar-shell').waitFor({ state: 'detached' })
+
+    // Re-entering from the left seam (x = 0 -> x = 6) and stopping reveals floating sidebar.
+    await page.mouse.move(0, 380)
+    await page.waitForTimeout(16)
+    await page.mouse.move(6, 380)
+    await page.locator('.sidebar-shell.floating').waitFor()
+    await page.mouse.move(700, 380)
+    await page.locator('.sidebar-shell').waitFor({ state: 'detached' })
+
+    // Passing straight through from left seam to interior does NOT open floating sidebar.
+    for (const x of [0, 8, 20, 50, 140]) {
+      await page.mouse.move(x, 380)
+      await page.waitForTimeout(16)
+    }
+    await page.waitForTimeout(260)
+    assert.equal(await page.locator('.sidebar-shell').count(), 0)
+
+    // Verify full preference & workspace persistence across reload (sidebar stays collapsed!).
+    await page.keyboard.press('Control+k')
+    await cmdDialog.waitFor()
+    await cmdInput.fill('favorites')
+    await cmdInput.press('Enter')
+    await cmdDialog.waitFor({ state: 'detached' })
+    assert.equal((await page.locator('header.bar h1').textContent())?.trim(), 'Favorites')
+
+    await page.getByRole('radiogroup', { name: 'View mode' }).getByRole('radio', { name: 'List' }).click()
+    await click('Filter pins')
+    await page.getByLabel('Source', { exact: true }).selectOption('GitHub')
+    assert.equal(await page.locator('.filter-badge').textContent(), '1')
+    await escape()
+
+    await click('View options')
+    await page.getByRole('group', { name: 'Theme' }).getByRole('button', { name: 'Matcha' }).click()
+    await escape()
+
+    await page.keyboard.press('Control+k')
+    await cmdDialog.waitFor()
+    await cmdInput.fill('settings')
+    await cmdInput.press('Enter')
+    await page.locator('dialog[aria-label="Library settings"]').waitFor()
+    await page.getByRole('button', { name: /Sidebar counts/i }).click()
+    await click('Close')
+    await page.locator('dialog[aria-label="Library settings"]').waitFor({ state: 'detached' })
+
+    await page.reload()
+    await page.waitForFunction(() => document.querySelector('header.bar h1')?.textContent?.trim() === 'Favorites')
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'matcha')
+    assert.equal(await page.locator('.filter-badge').textContent(), '1')
+    assert.equal(await page.locator('.sidebar-shell').count(), 0)
+    const reloadedSettings = await page.evaluate(
+      (key) => (JSON.parse(localStorage.getItem(key) || '{}') as Library).settings,
+      storageKey,
+    )
+    assert.equal(reloadedSettings.sidebarCollapsed, true)
+    assert.equal(reloadedSettings.view, 'List')
+    assert.equal(reloadedSettings.counts, true)
+
+    // Reset view resets appearance without un-collapsing sidebar or resetting Sidebar counts.
+    await click('View options')
+    await click('Reset view')
+    await escape()
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'daylight')
+    assert.equal(await page.locator('.sidebar-shell').count(), 0)
+    const afterResetSettings = await page.evaluate(
+      (key) => (JSON.parse(localStorage.getItem(key) || '{}') as Library).settings,
+      storageKey,
+    )
+    assert.equal(afterResetSettings.sidebarCollapsed, true)
+    assert.equal(afterResetSettings.counts, true)
+    assert.equal(afterResetSettings.view, 'Cards')
+
+    // Scroll restoration in current session across reload.
+    await page.keyboard.press('Control+k')
+    await cmdDialog.waitFor()
+    await cmdInput.fill('all pins')
+    await cmdInput.press('Enter')
+    await cmdDialog.waitFor({ state: 'detached' })
+    await page.getByRole('radiogroup', { name: 'View mode' }).getByRole('radio', { name: 'List' }).click()
+    await page.locator('.row').first().waitFor()
+    await page.locator('.viewport').evaluate((el) => {
+      el.scrollTop = 220
+      el.dispatchEvent(new Event('scroll'))
+    })
+    await page.waitForTimeout(220)
+    await page.reload()
+    await page.locator('.row').first().waitFor()
+    await page.waitForTimeout(200)
+    const restoredScroll = await page.locator('.viewport').evaluate((el) => el.scrollTop)
+    assert.ok(restoredScroll > 100)
+
+    // Fresh browser session (empty localStorage) hydrates preferences & workspace from /api/library.
+    const freshPage = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+      serviceWorkers: 'block',
+    })
+    freshPage.setDefaultTimeout(5000)
+    freshPage.on('pageerror', (error) => errors.push(error.message))
+    const seededLib = await page.evaluate(
+      (key) => JSON.parse(localStorage.getItem(key) || '{}') as Library,
+      storageKey,
+    )
+    const serverPayload: Library = {
+      ...seededLib,
+      updatedAt: Date.now() + 5000,
+      settings: {
+        ...defaults,
+        theme: 'slate',
+        view: 'List',
+        sidebarCollapsed: true,
+        counts: true,
+      },
+      workspace: {
+        scope: 'Favorites',
+        filters: { source: 'GitHub' },
+        query: '',
+        details: '',
+        updatedAt: Date.now() + 5000,
+      },
+    }
+    await freshPage.route('**/*', (route) => {
+      const url = route.request().url()
+      if (!url.startsWith(root)) return route.abort()
+      if (url === root) return route.fulfill({ contentType: 'text/html', body: html })
+      if (url === root + 'api/library') {
+        if (route.request().method() === 'PUT') return route.fulfill({ json: { ok: true, updatedAt: Date.now() } })
+        return route.fulfill({ json: { library: serverPayload } })
+      }
+      if (url === root + 'api/integrations') return route.fulfill({ json: emptyIntegrations })
+      if (url === root + 'api/capture/inbox') return route.fulfill({ json: { items: [] } })
+      if (url === root + 'api/capture/stream') {
+        return route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': keepalive\n\n' })
+      }
+      return route.fulfill({ path: 'build/client' + new URL(url).pathname })
+    })
+    await freshPage.goto(root)
+    await freshPage.waitForFunction(() => document.querySelector('header.bar h1')?.textContent?.trim() === 'Favorites')
+    assert.equal(await freshPage.evaluate(() => document.documentElement.dataset.theme), 'slate')
+    assert.equal(await freshPage.locator('.filter-badge').textContent(), '1')
+    await freshPage.locator('.sidebar-shell').waitFor({ state: 'detached' })
+    const freshSettings = await freshPage.evaluate(
+      (key) => (JSON.parse(localStorage.getItem(key) || '{}') as Library).settings,
+      storageKey,
+    )
+    assert.equal(freshSettings.counts, true)
+    assert.equal(freshSettings.view, 'List')
+    await freshPage.close()
+
+    // Verify Original-shape masonry keeps identical column indices and zero overlap when toggling sidebar.
+    await page.getByRole('radiogroup', { name: 'View mode' }).getByRole('radio', { name: 'Cards' }).click()
+    await page.locator('.tile').first().waitFor()
+    await click('View options')
+    await page.getByRole('group', { name: 'Card shape' }).getByRole('button', { name: 'Original' }).click()
+    await page.locator('.popover input[type="range"]').first().fill('4')
+    await escape()
+    await page.waitForFunction(() => {
+      const els = [...document.querySelectorAll('.tile')]
+      if (!els.length) return false
+      const lefts = new Set(els.map((el) => Math.round(el.getBoundingClientRect().left)))
+      return lefts.size === 4
+    })
+    await page.waitForTimeout(250)
+    const snapshotTiles = () =>
+      page.locator('.tile').evaluateAll((els) => {
+        const rects = els.map((el) => {
+          const r = el.getBoundingClientRect()
+          const label = el.querySelector('.item')?.getAttribute('aria-label') || ''
+          return { label, left: r.left, right: r.right, top: r.top, bottom: r.bottom }
+        })
+        const uniqueLefts = [...new Set(rects.map((r) => Math.round(r.left)))].sort((a, b) => a - b)
+        const columns: Record<string, number> = {}
+        for (const r of rects) {
+          columns[r.label] = uniqueLefts.findIndex((lx) => Math.abs(lx - r.left) <= 2)
+        }
+        let overlaps = 0
+        for (let i = 0; i < rects.length; i++) {
+          for (let j = i + 1; j < rects.length; j++) {
+            const a = rects[i]
+            const b = rects[j]
+            if (a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1) {
+              overlaps++
+            }
+          }
+        }
+        return { columns, colCount: uniqueLefts.length, overlaps }
+      })
+    const beforeDock = await snapshotTiles()
+    assert.equal(beforeDock.colCount, 4)
+    assert.equal(beforeDock.overlaps, 0)
+    await click('Show sidebar')
+    await page.locator('aside[aria-label="Library navigation"]').waitFor()
+    await page.waitForTimeout(360)
+    const afterDock = await snapshotTiles()
+    assert.equal(afterDock.colCount, 4)
+    assert.equal(afterDock.overlaps, 0)
+    assert.deepEqual(afterDock.columns, beforeDock.columns)
+    await click('Hide sidebar')
+    await page.locator('.sidebar-shell').waitFor({ state: 'detached' })
+    await page.waitForTimeout(360)
+    const afterCollapse = await snapshotTiles()
+    assert.equal(afterCollapse.colCount, 4)
+    assert.equal(afterCollapse.overlaps, 0)
+    assert.deepEqual(afterCollapse.columns, beforeDock.columns)
+  } else {
+    // Verify scope & theme persistence across reload on mobile.
+    await click('Show sidebar')
+    await click('Favorites')
+    await click('View options')
+    await page.getByRole('group', { name: 'Theme' }).getByRole('button', { name: 'Matcha' }).click()
+    await escape()
+    await page.reload()
+    await page.waitForFunction(() => document.querySelector('header.bar h1')?.textContent?.trim() === 'Favorites')
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'matcha')
+  }
 
   await page.close()
   console.log(`Chrome ${width}×${height} passed`)

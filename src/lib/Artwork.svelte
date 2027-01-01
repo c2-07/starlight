@@ -1,10 +1,21 @@
 <script lang="ts">
   import Source from './Source.svelte'
   import Repository from './Repository.svelte'
+  import RichCard from './RichCard.svelte'
   import { thumbnailImage } from './github.ts'
   import { frameMode } from './layout.ts'
   import { isYoutubePlaceholder } from './library.ts'
-  import type { Pin } from './types.ts'
+  import type { Pin, SourceName } from './types.ts'
+
+  const richSources = new Set<SourceName>([
+    'Hacker News',
+    'X',
+    'Bluesky',
+    'arXiv',
+    'npm',
+    'Reddit',
+    'Discord',
+  ])
 
   let {
     pin,
@@ -86,6 +97,8 @@
   {/if}
 {:else if pin.source === 'GitHub'}
   <Repository {pin} {full} {eager} {hidden} />
+{:else if richSources.has(pin.source)}
+  <RichCard {pin} {full} {eager} {hidden} />
 {:else}
   <span class={['fallback', { full }]} data-source={pin.source}>
     <Source source={pin.source} size={30} />
@@ -112,6 +125,14 @@
   .fallback[data-source="Instagram"] { background: var(--fallback-ig-bg); color: var(--fallback-ig-ink) }
   .fallback[data-source="YouTube"] { background: var(--fallback-yt-bg); color: var(--fallback-yt-ink) }
   .fallback[data-source="Medium"] { background: var(--fallback-md-bg); color: var(--fallback-md-ink) }
+  .fallback[data-source="Spotify"] { background: var(--fallback-sp-bg); color: var(--fallback-sp-ink) }
+  .fallback[data-source="Figma"] { background: var(--fallback-fg-bg); color: var(--fallback-fg-ink) }
+  .fallback[data-source="Dribbble"] { background: var(--fallback-dr-bg); color: var(--fallback-dr-ink) }
+  .fallback[data-source="Pinterest"] { background: var(--fallback-pt-bg); color: var(--fallback-pt-ink) }
+  .fallback[data-source="Substack"] { background: var(--fallback-ss-bg); color: var(--fallback-ss-ink) }
+  .fallback[data-source="Letterboxd"] { background: var(--fallback-lb-bg); color: var(--fallback-lb-ink) }
+  .fallback[data-source="Goodreads"] { background: var(--fallback-gr-bg); color: var(--fallback-gr-ink) }
+  .fallback[data-source="Web"] { background: var(--fallback-web-bg); color: var(--fallback-web-ink) }
   strong { font-size: clamp(12px, 8.5cqw, 22px); line-height: 1.16; letter-spacing: -.02em;
     overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
   .fallback.full { width: min(80vw, 650px); height: 45dvh }

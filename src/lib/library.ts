@@ -1,5 +1,6 @@
 import { defaultTheme, resolveTheme } from './themes.ts'
 import type {
+  CardShape,
   Collection,
   Filters,
   InstagramMediaInfo,
@@ -10,21 +11,122 @@ import type {
   PreviewMetadata,
   SeedLibrary,
   Settings,
+  SortOrder,
   SourceName,
   StorageLike,
+  ViewMode,
 } from './types.ts'
 
-export const sources: readonly SourceName[] = ['YouTube', 'Instagram', 'GitHub', 'Notion', 'Medium']
+export const coreSources: readonly SourceName[] = ['YouTube', 'Instagram', 'GitHub', 'Notion', 'Medium']
 
-const hosts: Record<SourceName, readonly string[]> = {
+export const sources: readonly SourceName[] = [
+  'YouTube',
+  'Instagram',
+  'GitHub',
+  'Notion',
+  'Medium',
+  'X',
+  'Bluesky',
+  'Reddit',
+  'Hacker News',
+  'Substack',
+  'Spotify',
+  'Figma',
+  'Dribbble',
+  'Pinterest',
+  'Letterboxd',
+  'Goodreads',
+  'arXiv',
+  'npm',
+  'Discord',
+  'Web',
+]
+
+const namedSources: readonly Exclude<SourceName, 'Web'>[] = [
+  'YouTube',
+  'Instagram',
+  'GitHub',
+  'Notion',
+  'Medium',
+  'X',
+  'Bluesky',
+  'Reddit',
+  'Hacker News',
+  'Substack',
+  'Spotify',
+  'Figma',
+  'Dribbble',
+  'Pinterest',
+  'Letterboxd',
+  'Goodreads',
+  'arXiv',
+  'npm',
+  'Discord',
+]
+
+const hosts: Record<Exclude<SourceName, 'Web'>, readonly string[]> = {
   YouTube: ['youtube.com', 'youtu.be', 'm.youtube.com', 'music.youtube.com'],
   Instagram: ['instagram.com', 'm.instagram.com', 'instagr.am'],
   GitHub: ['github.com', 'gist.github.com'],
   Notion: ['notion.so', 'notion.com', 'notion.site'],
   Medium: ['medium.com'],
+  X: ['x.com', 'twitter.com', 'mobile.twitter.com', 'mobile.x.com', 'fxtwitter.com', 'vxtwitter.com'],
+  Bluesky: ['bsky.app'],
+  Reddit: ['reddit.com', 'old.reddit.com', 'np.reddit.com', 'm.reddit.com', 'redd.it'],
+  'Hacker News': ['news.ycombinator.com'],
+  Substack: ['substack.com'],
+  Spotify: ['open.spotify.com', 'spotify.com', 'spotify.link'],
+  Figma: ['figma.com'],
+  Dribbble: ['dribbble.com'],
+  Pinterest: ['pinterest.com', 'pin.it'],
+  Letterboxd: ['letterboxd.com', 'boxd.it'],
+  Goodreads: ['goodreads.com'],
+  arXiv: ['arxiv.org'],
+  npm: ['npmjs.com'],
+  Discord: ['discord.com', 'discordapp.com', 'discord.gg'],
 }
 
 const igReserved = new Set(['share', 'accounts', 'explore', 'stories', 'direct', 'api', 'graphql'])
+
+const TLD_RE = /^(?:[a-z]{2,63}|xn--[a-z0-9-]+)$/i
+const LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i
+const IPV4_LIKE_RE = /^(?:0x[0-9a-f]+|0[0-7]*|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]*|\d+))*$/i
+
+function isPublicHost(hostname: string): boolean {
+  const h = hostname.toLowerCase()
+  if (!h || h.includes(':') || h.startsWith('[') || h.endsWith(']')) return false
+  if (
+    h === 'localhost' ||
+    h.endsWith('.localhost') ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal') ||
+    h.endsWith('.home.arpa') ||
+    h.endsWith('.arpa')
+  ) {
+    return false
+  }
+  if (IPV4_LIKE_RE.test(h)) return false
+  const labels = h.split('.')
+  if (labels.length < 2) return false
+  if (!labels.every((label) => LABEL_RE.test(label))) return false
+  const tld = labels.at(-1) || ''
+  return TLD_RE.test(tld)
+}
+
+function readableSlug(raw: string): string {
+  let decoded = raw
+  try {
+    decoded = decodeURIComponent(raw)
+  } catch {
+    // Keep raw segment if percent-encoding is malformed.
+  }
+  const cleaned = decoded
+    .replace(/\.(html?|php|aspx?)$/i, '')
+    .replace(/[-_]+/g, ' ')
+    .trim()
+  if (!cleaned) return ''
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1)
+}
 
 export function instagramMedia(input: string | URL | null | undefined): InstagramMediaInfo | null {
   const pathname = typeof input === 'string' ? input : input?.pathname || ''
@@ -58,15 +160,18 @@ export function parseLink(input: unknown): ParsedLink | null {
     return null
   }
   if (!['https:', 'http:'].includes(u.protocol) || u.port || u.username || u.password) return null
+  if (!isPublicHost(u.hostname)) return null
   u.protocol = 'https:'
-  const host = u.hostname.replace(/^www\./, '')
-  const source = sources.find(
+  const host = u.hostname.toLowerCase().replace(/^www\./, '')
+  const matched = namedSources.find(
     (s) =>
       hosts[s].includes(host) ||
       (s === 'Notion' && host.endsWith('.notion.site')) ||
-      (s === 'Medium' && host.endsWith('.medium.com')),
+      (s === 'Medium' && host.endsWith('.medium.com')) ||
+      (s === 'Substack' && host.endsWith('.substack.com')) ||
+      (s === 'Pinterest' && host.endsWith('.pinterest.com')),
   )
-  if (!source) return null
+  const source: SourceName = matched ?? 'Web'
   const parts = u.pathname.split('/').filter(Boolean)
   let type: PinType = 'Page'
   let title = parts.at(-1)?.replace(/[-_]+/g, ' ') || source
@@ -74,9 +179,11 @@ export function parseLink(input: unknown): ParsedLink | null {
   const key = new URL(u)
   key.hostname = host
   for (const param of [...key.searchParams.keys()]) {
-    if (/^(utm_|igsh|si$|fbclid$|source$|ref_src$)/i.test(param)) key.searchParams.delete(param)
+    if (/^(utm_|igsh|si$|fbclid$|source$|ref_src$|ref$|s$)/i.test(param)) key.searchParams.delete(param)
   }
+  if (source === 'X') key.searchParams.delete('t')
   key.pathname = key.pathname.replace(/\/$/, '')
+
   if (source === 'GitHub' && host === 'github.com' && parts.length >= 2) {
     title = parts.slice(0, 2).join('/') + (parts.length > 2 ? ` · ${title}` : '')
     if (parts.length === 2) type = 'Repository'
@@ -117,6 +224,200 @@ export function parseLink(input: unknown): ParsedLink | null {
       return { url: u.href, source, type, title, image, key: `youtube:${id}` }
     }
   }
+
+  if (source === 'X') {
+    if (parts.length >= 3 && parts[1] === 'status' && /^\d+$/.test(parts[2])) {
+      return { url: u.href, source, type: 'Post', title: `@${parts[0]} on X`, key: `x:${parts[2]}` }
+    }
+    if (parts[0] === 'i' && parts[1] === 'web' && parts[2] === 'status' && /^\d+$/.test(parts[3] || '')) {
+      return { url: u.href, source, type: 'Post', title: 'Post on X', key: `x:${parts[3]}` }
+    }
+    title = parts[0] ? `@${parts[0]} on X` : 'X'
+  }
+
+  if (source === 'Bluesky') {
+    if (parts[0] === 'profile' && parts[1] && parts[2] === 'post' && parts[3]) {
+      return {
+        url: u.href,
+        source,
+        type: 'Post',
+        title: `@${parts[1]} on Bluesky`,
+        key: `bsky:${parts[1].toLowerCase()}/${parts[3]}`,
+      }
+    }
+    title = parts[0] === 'profile' && parts[1] ? `@${parts[1]} on Bluesky` : 'Bluesky'
+  }
+
+  if (source === 'Reddit') {
+    if (parts[0] === 'r' && parts[1] && parts[2] === 'comments' && parts[3]) {
+      const slug = parts[4] ? readableSlug(parts[4]) : ''
+      return {
+        url: u.href,
+        source,
+        type: 'Post',
+        title: slug || `Reddit post · ${parts[3]}`,
+        key: `reddit:${parts[3]}`,
+      }
+    }
+    if (host === 'redd.it' && parts[0] && /^[a-z0-9]+$/i.test(parts[0])) {
+      return {
+        url: u.href,
+        source,
+        type: 'Post',
+        title: `Reddit post · ${parts[0]}`,
+        key: `reddit:${parts[0]}`,
+      }
+    }
+    title = parts[0] === 'r' && parts[1] ? `r/${parts[1]}` : 'Reddit'
+  }
+
+  if (source === 'Hacker News') {
+    type = 'Discussion'
+    const id = u.searchParams.get('id')
+    if (id && /^\d+$/.test(id)) {
+      return { url: u.href, source, type, title: `Hacker News · #${id}`, key: `hn:${id}` }
+    }
+    title = 'Hacker News'
+  }
+
+  if (source === 'Substack') {
+    type = 'Article'
+    const slug = parts[0] === 'p' && parts[1] ? readableSlug(parts[1]) : parts.length ? readableSlug(parts.at(-1)!) : ''
+    title = slug || (host.endsWith('.substack.com') ? host.replace(/\.substack\.com$/, '') : 'Substack')
+  }
+
+  if (source === 'Spotify') {
+    const sp = parts[0]?.startsWith('intl-') ? parts.slice(1) : parts
+    const kind = sp[0]
+    const id = sp[1]
+    const kindMap: Record<string, PinType> = {
+      track: 'Track',
+      album: 'Album',
+      playlist: 'Playlist',
+      episode: 'Podcast',
+      show: 'Podcast',
+    }
+    if (kind && kind in kindMap && id && /^[a-z0-9]+$/i.test(id)) {
+      return {
+        url: u.href,
+        source,
+        type: kindMap[kind],
+        title: `Spotify ${kind} · ${id}`,
+        key: `spotify:${kind}:${id}`,
+      }
+    }
+  }
+
+  if (source === 'Figma') {
+    type = 'Design'
+    if (['file', 'design', 'proto', 'board', 'slides'].includes(parts[0] || '') && parts[1]) {
+      const slug = parts[2] ? readableSlug(parts[2]) : ''
+      return {
+        url: u.href,
+        source,
+        type,
+        title: slug || `Figma design · ${parts[1]}`,
+        key: `figma:${parts[1]}`,
+      }
+    }
+  }
+
+  if (source === 'Dribbble') {
+    type = 'Design'
+    if (parts[0] === 'shots' && parts[1]) {
+      const slug = readableSlug(parts[1].replace(/^\d+-/, ''))
+      if (slug) title = slug
+    }
+  }
+
+  if (source === 'Pinterest') {
+    type = 'Pin'
+    if (parts[0] === 'pin' && parts[1]) {
+      title = `Pinterest pin · ${parts[1]}`
+    }
+  }
+
+  if (source === 'Letterboxd') {
+    type = 'Film'
+    if (parts[0] === 'film' && parts[1]) {
+      const slug = readableSlug(parts[1])
+      if (slug) title = slug
+    }
+  }
+
+  if (source === 'Goodreads') {
+    type = 'Book'
+    if (parts[0] === 'book' && parts[1] === 'show' && parts[2]) {
+      const slug = readableSlug(parts[2].replace(/^\d+[.-]/, ''))
+      if (slug) title = slug
+    }
+  }
+
+  if (source === 'arXiv') {
+    type = 'Paper'
+    if ((parts[0] === 'abs' || parts[0] === 'pdf') && parts.length >= 2) {
+      const id = parts.slice(1).join('/').replace(/\.pdf$/i, '')
+      if (id) {
+        return { url: u.href, source, type, title: `arXiv · ${id}`, key: `arxiv:${id}` }
+      }
+    }
+  }
+
+  if (source === 'npm') {
+    type = 'Package'
+    if (parts[0] === 'package' && parts[1]) {
+      const pkg = parts[1].startsWith('@') && parts[2] ? `${parts[1]}/${parts[2]}` : parts[1]
+      return { url: u.href, source, type, title: pkg, key: `npm:${pkg}` }
+    }
+  }
+
+  if (source === 'Discord') {
+    if (host === 'discord.gg' && parts[0]) {
+      return {
+        url: u.href,
+        source,
+        type: 'Server',
+        title: `Discord invite · ${parts[0]}`,
+        key: `discord:invite:${parts[0]}`,
+      }
+    }
+    if (parts.length === 2 && parts[0] === 'users' && /^[1-9]\d{0,19}$/.test(parts[1])) {
+      const id = parts[1]
+      return {
+        url: `https://discord.com/users/${id}`,
+        source,
+        type: 'Profile',
+        title: `Discord user · ${id}`,
+        key: `discord:user:${id}`,
+      }
+    }
+    if (parts[0] === 'invite' && parts[1]) {
+      return {
+        url: u.href,
+        source,
+        type: 'Server',
+        title: `Discord invite · ${parts[1]}`,
+        key: `discord:invite:${parts[1]}`,
+      }
+    }
+    if (parts[0] === 'channels' && parts[1] && parts[2] && parts[3]) {
+      return {
+        url: u.href,
+        source,
+        type: 'Message',
+        title: 'Discord message',
+        key: `discord:msg:${parts[1]}/${parts[2]}/${parts[3]}`,
+      }
+    }
+    type = 'Server'
+  }
+
+  if (source === 'Web') {
+    type = 'Link'
+    const slug = parts.length ? readableSlug(parts.at(-1)!) : ''
+    title = slug || host
+  }
+
   return { url: u.href, source, type, title, key: key.href }
 }
 
@@ -128,6 +429,12 @@ export function matches(pin: Pin, query: string, collections: Collection[]): boo
     pin.description,
     pin.note,
     pin.type,
+    pin.meta?.author,
+    pin.meta?.handle,
+    pin.meta?.discord?.tag,
+    pin.meta?.discord?.badges?.join(' '),
+    pin.meta?.subreddit,
+    pin.meta?.domain,
     ...pin.tags,
     ...collections.filter((c) => pin.collections.includes(c.id)).map((c) => c.name),
   ]
@@ -170,7 +477,10 @@ export const storageKey = 'starlight.v1'
 
 export const settingsVersion = 2
 
-export const defaults: Settings = {
+export const viewDefaults: Pick<
+  Settings,
+  'view' | 'shape' | 'order' | 'columns' | 'gap' | 'titles' | 'tags' | 'previews' | 'summary' | 'expired' | 'theme'
+> = {
   view: 'Cards',
   shape: 'Portrait',
   order: 'Newest first',
@@ -180,12 +490,59 @@ export const defaults: Settings = {
   tags: false,
   previews: true,
   summary: false,
-  counts: false,
   expired: false,
   theme: defaultTheme,
+}
+
+export const defaults: Settings = {
+  ...viewDefaults,
+  counts: false,
+  sidebarCollapsed: false,
   dmAutoCapture: true,
   dmCollection: '',
   dmTag: 'instagram-dm',
+  cacheThumbnails: true,
+  serverSync: true,
+}
+
+const validViews = new Set<ViewMode>(['Cards', 'List', 'Timeline', 'Canvas'])
+const validShapes = new Set<CardShape>(['Portrait', 'Original', 'Square', 'Landscape'])
+const validOrders = new Set<SortOrder>(['Newest first', 'Oldest first', 'Title A–Z'])
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
+  return Math.min(max, Math.max(min, Math.round(value)))
+}
+
+export function normalizeSettings(
+  raw: (Partial<Settings> & { background?: unknown }) | undefined,
+  legacyLayout?: string,
+): Settings {
+  const input = raw && typeof raw === 'object' ? raw : {}
+  const fallbackView: ViewMode = legacyLayout === 'list' ? 'List' : defaults.view
+  return {
+    view: validViews.has(input.view as ViewMode) ? (input.view as ViewMode) : fallbackView,
+    shape: validShapes.has(input.shape as CardShape) ? (input.shape as CardShape) : defaults.shape,
+    order: validOrders.has(input.order as SortOrder) ? (input.order as SortOrder) : defaults.order,
+    columns: clampInt(input.columns, 1, 12, defaults.columns),
+    gap: clampInt(input.gap, 4, 30, defaults.gap),
+    titles: typeof input.titles === 'boolean' ? input.titles : defaults.titles,
+    tags: typeof input.tags === 'boolean' ? input.tags : defaults.tags,
+    previews: typeof input.previews === 'boolean' ? input.previews : defaults.previews,
+    summary: typeof input.summary === 'boolean' ? input.summary : defaults.summary,
+    counts: typeof input.counts === 'boolean' ? input.counts : defaults.counts,
+    expired: typeof input.expired === 'boolean' ? input.expired : defaults.expired,
+    sidebarCollapsed:
+      typeof input.sidebarCollapsed === 'boolean' ? input.sidebarCollapsed : defaults.sidebarCollapsed,
+    theme: resolveTheme(input.theme, input.background),
+    dmAutoCapture:
+      typeof input.dmAutoCapture === 'boolean' ? input.dmAutoCapture : defaults.dmAutoCapture,
+    dmCollection: typeof input.dmCollection === 'string' ? input.dmCollection : defaults.dmCollection,
+    dmTag: typeof input.dmTag === 'string' ? input.dmTag : defaults.dmTag,
+    cacheThumbnails:
+      typeof input.cacheThumbnails === 'boolean' ? input.cacheThumbnails : defaults.cacheThumbnails,
+    serverSync: typeof input.serverSync === 'boolean' ? input.serverSync : defaults.serverSync,
+  }
 }
 
 export function loadLibrary(storage: StorageLike, seed: () => SeedLibrary): Library {
@@ -216,14 +573,10 @@ export function loadLibrary(storage: StorageLike, seed: () => SeedLibrary): Libr
     library.pins = [...own, ...additions]
     library.exampleVersion = fresh.exampleVersion
   }
-  const rawSettings = (library.settings || {}) as Partial<Settings> & { background?: unknown }
-  const { background: legacyBackground, ...savedSettings } = rawSettings
-  const settings: Settings = {
-    ...defaults,
-    view: library.layout === 'list' ? 'List' : 'Cards',
-    ...savedSettings,
-    theme: resolveTheme(savedSettings.theme, legacyBackground),
-  }
+  const settings = normalizeSettings(
+    library.settings as (Partial<Settings> & { background?: unknown }) | undefined,
+    library.layout,
+  )
   if (!library.settingsVersion || library.settingsVersion < settingsVersion) {
     settings.shape = defaults.shape
     if (!library.settings?.columns || library.settings.columns === 5) {
@@ -276,11 +629,12 @@ export function isYoutubePlaceholder(src: string | undefined, width: number, hei
 }
 
 export function isPinUnavailable(pin: Pin, now = Date.now()): boolean {
+  const hasCachedImage = Boolean(pin.cachedImage?.startsWith('/api/media/'))
   return (
     !parseLink(pin.url) ||
     Boolean(pin.invalid || pin.limited) ||
     BLOCKED_TITLE_RE.test((pin.title || '').trim()) ||
-    isExpiredImageUrl(pin.image, now)
+    (!hasCachedImage && isExpiredImageUrl(pin.image, now))
   )
 }
 
@@ -326,18 +680,29 @@ export function parseTags(text: string): string[] {
 
 export function withPreview(pin: Pin, original: Pin, metadata: PreviewMetadata): Pin {
   if (pin.url !== original.url || pin.id !== original.id) return pin
+  if (pin.type === 'Profile' && !metadata.meta?.discord && (pin.meta?.handle || !metadata.title)) return pin
   const fallbackTitle = parseLink(original.url)?.title
   const automatic =
     (original.title === fallbackTitle && pin.title === original.title) ||
+    (pin.type === 'Profile' && original.title === original.meta?.author && pin.title === original.title) ||
     /^(log ?in\b|instagram$)/i.test(pin.title || '')
-  const limited = !metadata.title && !metadata.image
+  const hasMeta = Boolean(
+    metadata.meta &&
+      Object.values(metadata.meta).some((value) =>
+        Array.isArray(value) ? value.length > 0 : value !== undefined && value !== '',
+      ),
+  )
+  const mergedMeta = metadata.meta ? { ...pin.meta, ...metadata.meta } : pin.meta
+  const limited = !metadata.title && !metadata.image && !hasMeta && !metadata.repository
   const { invalid: existingInvalid, ...rest } = pin
   return {
     ...rest,
     title: automatic && metadata.title ? metadata.title : pin.title,
     image: metadata.image || pin.image,
+    ...(pin.type === 'Profile' && metadata.image && metadata.image !== pin.image && { cachedImage: undefined }),
     ...(metadata.repository && { repository: metadata.repository }),
-    description: metadata.description || pin.description,
+    ...(mergedMeta && { meta: mergedMeta }),
+    description: metadata.meta?.discord ? metadata.description : metadata.description || pin.description,
     limited,
     ...(existingInvalid && limited ? { invalid: true } : {}),
   }

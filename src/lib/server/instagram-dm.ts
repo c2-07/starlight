@@ -6,7 +6,7 @@ import { addCaptured } from './instagram-inbox.ts'
 import { getActiveInstagramAuth, INSTAGRAM_API_VERSION } from './instagram-auth.ts'
 
 const URL_RE =
-  /(?:https?:\/\/|www\.|(?:^|(?<=\s))(?:(?:m\.)?instagram\.com|instagr\.am|youtu\.be|youtube\.com|github\.com|medium\.com|notion\.(?:so|com|site))\/)[^\s<>"{}|\\^`[\]]+/gi
+  /(?:https?:\/\/|www\.|(?:^|(?<=\s))(?:(?:m\.)?instagram\.com|instagr\.am|youtu\.be|(?:m\.|music\.)?youtube\.com|github\.com|gist\.github\.com|medium\.com|notion\.(?:so|com|site)|x\.com|twitter\.com|bsky\.app|(?:old\.|m\.)?reddit\.com|redd\.it|news\.ycombinator\.com|substack\.com|open\.spotify\.com|figma\.com|dribbble\.com|pinterest\.com|pin\.it|letterboxd\.com|boxd\.it|goodreads\.com|arxiv\.org|npmjs\.com|discord\.(?:com|gg))\/)[^\s<>"{}|\\^`[\]]+/gi
 const SHARE_TYPES = new Set([
   'ig_reel',
   'share',
@@ -102,6 +102,30 @@ function cleanMatchedUrl(raw: string): string {
   return raw.replace(/[),.;!?]+$/, '')
 }
 
+function isMetaCdnUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false
+  try {
+    const u = new URL(/^[a-z]+:/i.test(rawUrl) ? rawUrl : `https://${rawUrl}`)
+    const host = u.hostname.toLowerCase()
+    if (
+      host === 'lookaside.fbsbx.com' ||
+      host === 'fbsbx.com' ||
+      host.endsWith('.fbsbx.com') ||
+      host === 'fbcdn.net' ||
+      host.endsWith('.fbcdn.net') ||
+      /^scontent[^.]*\.cdninstagram\.com$/i.test(host) ||
+      host === 'cdninstagram.com' ||
+      host.endsWith('.cdninstagram.com') ||
+      u.pathname.includes('/ig_messaging_cdn/')
+    ) {
+      return true
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
 export function extractLinksFromText(text: string): { links: ParsedLink[]; note: string } {
   if (typeof text !== 'string' || !text.trim()) return { links: [], note: '' }
   const links: ParsedLink[] = []
@@ -110,6 +134,7 @@ export function extractLinksFromText(text: string): { links: ParsedLink[]; note:
   let remaining = text
   for (const match of matches) {
     const cleaned = cleanMatchedUrl(match[0])
+    if (isMetaCdnUrl(cleaned)) continue
     const link = parseLink(cleaned)
     if (link && !seen.has(link.key)) {
       seen.add(link.key)
@@ -166,7 +191,7 @@ export function extractInstagramMessages(
           if (!SHARE_TYPES.has(kind)) continue
           const data = attachment?.payload || {}
           const rawUrl = typeof data.url === 'string' ? data.url.trim() : ''
-          const direct = rawUrl ? parseLink(rawUrl) : null
+          const direct = rawUrl && !isMetaCdnUrl(rawUrl) ? parseLink(rawUrl) : null
           let mediaId = String(data.reel_video_id || data.ig_post_media_id || data.id || '').trim()
           if (!mediaId && rawUrl && URL.canParse(rawUrl)) {
             const parsedUrl = new URL(rawUrl)
@@ -356,7 +381,8 @@ async function materializeCandidates(
       ...(description && { description }),
       ...(image && { image }),
       ...(preview.repository && { repository: preview.repository }),
-      limited: !preview.title && !preview.image && !image,
+      ...(preview.meta && { meta: preview.meta }),
+      limited: !preview.title && !preview.image && !image && !preview.meta && !preview.repository,
       note: candidate.note || '',
       senderId: candidate.senderId,
       ...(senderUsername && { sender: `@${senderUsername.replace(/^@/, '')}` }),
@@ -497,7 +523,7 @@ export async function syncInstagramConversations(
       }
 
       for (const share of detail.shares?.data || []) {
-        const direct = share.link ? parseLink(share.link) : null
+        const direct = share.link && !isMetaCdnUrl(share.link) ? parseLink(share.link) : null
         if (direct) {
           push(direct, String(share.id || ''), (share.name || '').slice(0, 250), null, 'share')
         } else if (share.id) {
@@ -507,7 +533,7 @@ export async function syncInstagramConversations(
 
       for (const att of detail.attachments?.data || []) {
         const rawUrl = att.url || att.file_url || ''
-        const direct = rawUrl ? parseLink(rawUrl) : null
+        const direct = rawUrl && !isMetaCdnUrl(rawUrl) ? parseLink(rawUrl) : null
         const previewImg = validImageUrl(att.video_data?.preview_url || att.image_data?.url || '')
         if (direct) {
           push(direct, String(att.id || ''), '', previewImg, 'attachment')

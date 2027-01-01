@@ -1,4 +1,4 @@
-import { inScope, isPinUnavailable, matches, parseLink, sources } from './library.ts'
+import { coreSources, inScope, isPinUnavailable, matches, parseLink, sources } from './library.ts'
 import { themes } from './themes.ts'
 import type {
   Collection,
@@ -23,7 +23,7 @@ export const dockPlaceholders: readonly string[] = [
 
 export const commandPlaceholders: readonly string[] = [
   'Search pins and press Enter to preview…',
-  'Paste a YouTube, Instagram, GitHub, Notion, or Medium link to add…',
+  'Paste any link to add…',
   'Switch to Favorites, collections, or sources…',
   'Switch view (Cards, List, Timeline, Canvas) or theme…',
   'Type to search, or press ⇧↵ to filter this view…',
@@ -263,7 +263,11 @@ function pinItem(pin: Pin, collections: Collection[], section: CommandSection, e
   }
 }
 
-function switchScopeItems(library: Library, currentScope: string): Array<{ item: CommandItem; keywords: string }> {
+function switchScopeItems(
+  library: Library,
+  currentScope: string,
+  includeAllSources = false,
+): Array<{ item: CommandItem; keywords: string }> {
   const items: Array<{ item: CommandItem; keywords: string }> = []
   for (const core of coreScopes) {
     items.push({
@@ -297,7 +301,15 @@ function switchScopeItems(library: Library, currentScope: string): Array<{ item:
       keywords: `switch go open collection folder ${collection.name}`,
     })
   }
-  for (const source of sources) {
+  const sourceList = includeAllSources
+    ? sources
+    : sources.filter(
+        (source) =>
+          coreSources.includes(source) ||
+          currentScope === source ||
+          library.pins.some((p) => !p.deleted && p.source === source),
+      )
+  for (const source of sourceList) {
     items.push({
       item: {
         id: `scope:${source}`,
@@ -359,7 +371,7 @@ function actionItems(ctx: CommandBuildContext): Array<{ item: CommandItem; keywo
         kind: 'action',
         action: 'add-pin',
         title: 'Add pin',
-        subtitle: 'Save a YouTube, Instagram, GitHub, Notion, or Medium link',
+        subtitle: 'Save any link from 20+ apps and the web',
         shortcut: 'N',
       },
       keywords: 'add pin new save create link url bookmark paste',
@@ -409,9 +421,9 @@ function actionItems(ctx: CommandBuildContext): Array<{ item: CommandItem; keywo
         kind: 'action',
         action: 'settings',
         title: 'Library settings',
-        subtitle: 'Preferences, Instagram DM sync, export & shortcuts',
+        subtitle: 'Preferences, integrations, sync, export & shortcuts',
       },
-      keywords: 'open settings preferences options config shortcuts export instagram dm',
+      keywords: 'open settings preferences options config shortcuts export import instagram dm telegram discord sync extension bookmarklet',
     },
   )
   return list
@@ -447,7 +459,7 @@ export function buildCommandItems(ctx: CommandBuildContext): CommandItem[] {
     const actions = actionItems(ctx)
     const primaryActions = actions.filter((entry) => entry.item.section === 'Actions').map((e) => e.item)
     const moreActions = actions.filter((entry) => entry.item.section === 'More').map((e) => e.item)
-    const scopes = switchScopeItems(library, scope).map((e) => e.item)
+    const scopes = switchScopeItems(library, scope, false).map((e) => e.item)
     const views = switchViewItems(library).map((e) => e.item)
     const themeItems = switchThemeItems(library).map((e) => e.item)
     const recentPins = visiblePool(library, pending, false)
@@ -515,7 +527,7 @@ export function buildCommandItems(ctx: CommandBuildContext): CommandItem[] {
         section: 'Add pin',
         kind: 'save-url-details',
         title: 'Add pin…',
-        subtitle: 'Supported: YouTube, Instagram, GitHub, Notion, or Medium',
+        subtitle: 'Enter a valid public http(s) link',
         url: trimmed,
       },
     ]
@@ -540,7 +552,7 @@ export function buildCommandItems(ctx: CommandBuildContext): CommandItem[] {
     .sort((a, b) => b.score - a.score)
 
   const scoredSwitches = [
-    ...switchScopeItems(library, scope),
+    ...switchScopeItems(library, scope, true),
     ...switchViewItems(library),
     ...switchThemeItems(library),
   ]

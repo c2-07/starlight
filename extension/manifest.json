@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Starlight Clipper",
+  "version": "1.0.0",
+  "description": "Save any link, page, or highlighted note straight to your Starlight library.",
+  "permissions": ["activeTab", "storage", "contextMenus", "scripting"],
+  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*", "https://*/*"],
+  "action": {
+    "default_title": "Save to Starlight",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  }
+}

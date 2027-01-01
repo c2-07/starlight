@@ -3,6 +3,7 @@ import type { CardLayoutResult, CardShape, Pin, Settings } from './types.ts'
 
 export const PORTRAIT_RATIO = 4 / 3
 export const SMART_FRAME_THRESHOLD = 1.55
+const REFERENCE_CARD_WIDTH = 240
 
 export type FrameMode = 'cover' | 'wide' | 'tall'
 
@@ -41,10 +42,14 @@ export function cardLayout(
   const columns = Math.min(Math.max(1, settings.columns), limit)
   const size = (width - gap * (columns - 1)) / columns
   const heights = new Array<number>(columns).fill(0)
+  const rankHeights = new Array<number>(columns).fill(0)
   const canvas = settings.view === 'Canvas'
   let height = 0
   const cards = pins.map((pin) => {
-    const column = heights.indexOf(Math.min(...heights))
+    let column = 0
+    for (let c = 1; c < columns; c++) {
+      if (rankHeights[c] < rankHeights[column] - 1e-9) column = c
+    }
     const ratio = shapeRatio(settings.shape, pin, measuredRatios)
     const imageHeight = Math.round(ratio * size)
     const captionHeight =
@@ -54,6 +59,7 @@ export function cardLayout(
     const left = column * (size + gap)
     const top = heights[column]
     heights[column] += imageHeight + captionHeight + gap
+    rankHeights[column] += ratio + (captionHeight + gap) / REFERENCE_CARD_WIDTH
     const x = canvas && pin.position ? pin.position.x * (width - size) : left
     const y = canvas && pin.position ? pin.position.y * size : top
     height = Math.max(height, y + imageHeight + captionHeight)

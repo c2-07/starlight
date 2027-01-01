@@ -1,9 +1,61 @@
 import type { ThemeId } from './themes.ts'
 export type { ThemeId }
 
-export type SourceName = 'YouTube' | 'Instagram' | 'GitHub' | 'Notion' | 'Medium'
+export type SourceName =
+  | 'YouTube'
+  | 'Instagram'
+  | 'GitHub'
+  | 'Notion'
+  | 'Medium'
+  | 'X'
+  | 'Bluesky'
+  | 'Reddit'
+  | 'Hacker News'
+  | 'Substack'
+  | 'Spotify'
+  | 'Figma'
+  | 'Dribbble'
+  | 'Pinterest'
+  | 'Letterboxd'
+  | 'Goodreads'
+  | 'arXiv'
+  | 'npm'
+  | 'Discord'
+  | 'Web'
 
-export type PinType = 'Page' | 'Repository' | 'Reel' | 'Post' | 'Article' | 'Video'
+export type PinType =
+  | 'Page'
+  | 'Repository'
+  | 'Reel'
+  | 'Post'
+  | 'Article'
+  | 'Video'
+  | 'Discussion'
+  | 'Track'
+  | 'Album'
+  | 'Playlist'
+  | 'Podcast'
+  | 'Design'
+  | 'Pin'
+  | 'Film'
+  | 'Book'
+  | 'Paper'
+  | 'Package'
+  | 'Message'
+  | 'Server'
+  | 'Profile'
+  | 'Link'
+
+export type CaptureSource =
+  | 'instagram-dm'
+  | 'telegram'
+  | 'discord'
+  | 'extension'
+  | 'shortcut'
+  | 'github-stars'
+  | 'reddit-saved'
+  | 'youtube-sync'
+  | 'api'
 
 export type ViewMode = 'Cards' | 'List' | 'Timeline' | 'Canvas'
 
@@ -17,6 +69,42 @@ export interface RepositoryStats {
   language?: string | null
   stars: number
   forks: number
+}
+
+export interface PinMeta {
+  discord?: {
+    id: string
+    created: string
+    badges: string[]
+    bot?: boolean
+    system?: boolean
+    banner?: string
+    accent?: string
+    decoration?: string
+    tag?: string
+    guildBadge?: string
+    nameplate?: string
+    palette?: string
+  }
+  author?: string
+  handle?: string
+  subreddit?: string
+  points?: number
+  comments?: number
+  likes?: number
+  reposts?: number
+  domain?: string
+  version?: string
+  downloads?: number
+  license?: string
+  authors?: string[]
+  year?: string
+  category?: string
+  members?: number
+  online?: number
+  mediaKind?: string
+  embedUrl?: string
+  favicon?: string
 }
 
 export interface PinPosition {
@@ -45,13 +133,16 @@ export interface PreviewMetadata {
   description?: string
   image?: string
   repository?: RepositoryStats
+  meta?: PinMeta
 }
 
 export interface Pin extends ParsedLink {
   id: string
   description?: string
   avatar?: string
+  cachedImage?: string
   repository?: RepositoryStats
+  meta?: PinMeta
   ratio?: number
   note: string
   favorite: boolean
@@ -63,7 +154,7 @@ export interface Pin extends ParsedLink {
   collections: string[]
   date: number
   position?: PinPosition
-  capturedFrom?: 'instagram-dm'
+  capturedFrom?: CaptureSource
   sender?: string
 }
 
@@ -86,10 +177,21 @@ export interface Settings {
   summary: boolean
   counts: boolean
   expired: boolean
+  sidebarCollapsed: boolean
   theme: ThemeId
   dmAutoCapture: boolean
   dmCollection: string
   dmTag: string
+  cacheThumbnails: boolean
+  serverSync: boolean
+}
+
+export interface SavedWorkspace {
+  scope: string
+  filters: Filters
+  query: string
+  details: string
+  updatedAt?: number
 }
 
 export interface SeedLibrary {
@@ -98,7 +200,9 @@ export interface SeedLibrary {
   exampleVersion?: number
   settingsVersion?: number
   settings?: Partial<Settings>
+  workspace?: SavedWorkspace
   layout?: string
+  updatedAt?: number
 }
 
 export interface Library {
@@ -107,7 +211,9 @@ export interface Library {
   settings: Settings
   exampleVersion?: number
   settingsVersion?: number
+  workspace?: SavedWorkspace
   layout?: string
+  updatedAt?: number
 }
 
 export interface Filters {
@@ -154,17 +260,66 @@ export interface WebhookConfig {
   account: InstagramAccountPublic
 }
 
+export interface TelegramPublicConfig {
+  configured: boolean
+  botUsername?: string
+  hasSecretToken: boolean
+  allowedChatIds: string[]
+  autoReply: boolean
+  lastUpdateId?: number
+}
+
+export interface DiscordChannelConfig {
+  id: string
+  name?: string
+  collection?: string
+}
+
+export interface DiscordPublicConfig {
+  configured: boolean
+  hasBotToken: boolean
+  hasPublicKey: boolean
+  applicationId?: string
+  channels: DiscordChannelConfig[]
+}
+
+export interface SyncPublicConfig {
+  githubUsername?: string
+  hasGithubToken: boolean
+  redditFeedConfigured: boolean
+  redditUsername?: string
+  hasRedditToken: boolean
+  youtubePlaylistId?: string
+  hasYoutubeApiKey: boolean
+}
+
+export interface CaptureApiPublicConfig {
+  token: string
+  enabled: boolean
+}
+
+export interface IntegrationsPublicConfig {
+  instagram: WebhookConfig
+  telegram: TelegramPublicConfig
+  discord: DiscordPublicConfig
+  sync: SyncPublicConfig
+  capture: CaptureApiPublicConfig
+}
+
 export interface CapturedItem extends ParsedLink {
   id: string
   description?: string
   image?: string
   repository?: RepositoryStats
+  meta?: PinMeta
   limited?: boolean
   note: string
+  tags?: string[]
+  collectionHint?: string
   senderId?: string
   sender?: string
   mid?: string
-  capturedFrom: 'instagram-dm'
+  capturedFrom: CaptureSource
   receivedAt: number
 }
 
@@ -180,4 +335,8 @@ export type NonConfirmTask = Exclude<EditorTask, { kind: 'confirm' }>
 
 export interface StorageLike {
   getItem(key: string): string | null | undefined
+}
+
+export interface WritableStorageLike extends StorageLike {
+  setItem(key: string, value: string): void
 }

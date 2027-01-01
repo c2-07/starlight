@@ -17,17 +17,32 @@ export function githubInfo(pin: Pick<Pin, 'url' | 'title'> & { avatar?: string }
   return { owner, name, avatar }
 }
 
-export function thumbnailImage(pin: Pick<Pin, 'source' | 'image'>): string | undefined {
+export function thumbnailImage(
+  pin: Pick<Pin, 'source' | 'image'> & { cachedImage?: string },
+): string | undefined {
   if (pin.source === 'GitHub') return
-  return pin.image
+  return pin.cachedImage || pin.image
 }
 
 export function thumbnailRatio(
-  pin: Pick<Pin, 'source' | 'ratio' | 'image'> & { type?: Pin['type'] },
+  pin: Pick<Pin, 'source' | 'ratio' | 'image'> & { cachedImage?: string; type?: Pin['type'] },
 ): number {
   if (pin.source === 'GitHub') return 0.72
   if (pin.ratio) return pin.ratio
+  const hasImage = Boolean(pin.cachedImage || pin.image)
   if (pin.source === 'Instagram') return pin.type === 'Reel' ? 4 / 3 : 1
   if (pin.source === 'YouTube') return 9 / 16
-  return pin.image ? 0.625 : 0.78
+  if (pin.source === 'Spotify') return 1
+  if (pin.source === 'Letterboxd' || pin.source === 'Goodreads') return 1.45
+  if (
+    !hasImage &&
+    (pin.source === 'Hacker News' ||
+      pin.source === 'arXiv' ||
+      pin.source === 'npm' ||
+      pin.source === 'Discord')
+  ) {
+    return 0.78
+  }
+  if (!hasImage && (pin.source === 'X' || pin.source === 'Bluesky')) return 0.82
+  return hasImage ? 0.625 : 0.78
 }

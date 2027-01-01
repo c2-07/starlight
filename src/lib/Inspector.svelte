@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import {
-    X, ArrowUpRight, Copy, Star, Pencil, Trash2, Maximize2, Undo2, FolderPlus, Download, ChevronLeft, Plus, RotateCcw,
+    X, ArrowUpRight, Copy, Star, Pencil, Trash2, Maximize2, Undo2, FolderPlus, Download, ChevronLeft, Plus, RotateCcw, Play,
   } from './icons.ts'
   import { isPinUnavailable, parseTags, relatedPins } from './library.ts'
   import { thumbnailImage, thumbnailRatio } from './github.ts'
@@ -9,7 +9,7 @@
   import type { RectSnapshot } from './motion.ts'
   import Artwork from './Artwork.svelte'
   import Source from './Source.svelte'
-  import type { EditorTask, Library, Pin } from './types.ts'
+  import type { CaptureSource, EditorTask, Library, Pin } from './types.ts'
 
   let {
     pin,
@@ -49,9 +49,23 @@
     refresh?: (pin: Pin) => Promise<void> | void
   } = $props()
 
+  const captureLabels: Record<CaptureSource, string> = {
+    'instagram-dm': 'DM',
+    telegram: 'Telegram',
+    discord: 'Discord',
+    extension: 'Extension',
+    shortcut: 'Shortcut',
+    'github-stars': 'GitHub Stars',
+    'reddit-saved': 'Reddit Saved',
+    'youtube-sync': 'YouTube Sync',
+    api: 'API',
+  }
+  const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
+
   let related = $derived(relatedPins(library, pin))
   let unavailable = $derived(isPinUnavailable(pin))
   let expanded = $state(false)
+  let showSpotify = $state(false)
   let palette = $state<string[]>([])
   let coverRatio = $state<number | undefined>(undefined)
   let content = $state<HTMLDivElement | undefined>()
@@ -64,6 +78,39 @@
   let addingTag = $state(false)
   let tagDraft = $state('')
   let groups = $derived(library.collections.filter((group) => pin.collections.includes(group.id)))
+  let spotifyEmbed = $derived(
+    pin.source === 'Spotify' && pin.meta?.embedUrl?.startsWith('https://open.spotify.com/embed/')
+      ? pin.meta.embedUrl
+      : '',
+  )
+  let profile = $derived(pin.type === 'Profile' ? pin.meta?.discord : undefined)
+  let metaChips = $derived.by(() => {
+    const m = pin.meta
+    if (!m) return []
+    const items: string[] = []
+    if (m.handle) items.push(profile || m.handle.startsWith('@') ? m.handle : `@${m.handle}`)
+    else if (m.author) items.push(m.author)
+    if (m.subreddit) items.push(m.subreddit.startsWith('r/') ? m.subreddit : `r/${m.subreddit}`)
+    if (typeof m.points === 'number') items.push(`▲ ${compact.format(m.points)}`)
+    if (typeof m.comments === 'number') items.push(`${compact.format(m.comments)} comments`)
+    if (typeof m.likes === 'number') items.push(`${compact.format(m.likes)} likes`)
+    if (typeof m.reposts === 'number') items.push(`${compact.format(m.reposts)} reposts`)
+    if (m.version) items.push(`v${m.version}`)
+    if (typeof m.downloads === 'number') items.push(`${compact.format(m.downloads)}/wk`)
+    if (m.license) items.push(m.license)
+    if (m.year) items.push(m.year)
+    if (m.category) items.push(m.category)
+    if (typeof m.online === 'number') items.push(`${compact.format(m.online)} online`)
+    if (typeof m.members === 'number') items.push(`${compact.format(m.members)} members`)
+    if (profile) {
+      if (m.author && m.author !== pin.title && m.author !== m.handle) items.push(m.author)
+      if (profile.bot) items.push('Bot')
+      if (profile.system) items.push('Discord System')
+      items.push(...profile.badges)
+      if (profile.nameplate || profile.palette) items.push(`Nameplate · ${profile.nameplate || profile.palette}`)
+    } else if (m.domain) items.push(m.domain)
+    return items
+  })
 
   function autosize(el: HTMLTextAreaElement | undefined): void {
     if (!el) return
@@ -83,6 +130,7 @@
     noteDraft = pin.note
     addingTag = false
     tagDraft = ''
+    showSpotify = false
     tick().then(() => {
       autosize(titleEl)
       autosize(noteEl)
@@ -211,9 +259,17 @@
         {/each}
       </div>
     {:else}
-      <button class={['cover', { 'previewing-source': previewing === pin.id }]} bind:this={coverEl} data-pin-cover={pin.id} aria-label="Expand preview"
+      {#if profile?.banner || profile?.accent}
+        <div class="discord-banner" style:background-color={profile.accent}>
+          {#if profile.banner}<img src={profile.banner} alt="Discord profile banner" />{/if}
+        </div>
+      {/if}
+      <button class={['cover', { avatar: !!profile, 'previewing-source': previewing === pin.id }]} bind:this={coverEl} data-pin-cover={pin.id} aria-label="Expand preview"
         onclick={openPreview}
-        style:aspect-ratio={1 / (coverRatio || thumbnailRatio(pin))}><Artwork {pin} eager onRatio={r => coverRatio = r} /></button>
+        style:aspect-ratio={profile ? 1 : 1 / (coverRatio || thumbnailRatio(pin))}>
+        <Artwork {pin} eager onRatio={r => coverRatio = r} />
+        {#if profile?.decoration}<img class="decoration" src={profile.decoration} alt="Avatar decoration" />{/if}
+      </button>
       {#if palette.length}
         <div class="palette">
           {#each palette as color}
@@ -221,7 +277,7 @@
           {/each}
         </div>
       {/if}
-      {#if !pin.deleted && !pin.sample && !pending && refresh && (pin.source === 'Instagram' || pin.limited || unavailable || (!pin.image && pin.source !== 'GitHub'))}
+      {#if !pin.deleted && !pin.sample && !pending && refresh}
         <button class="link thumbnail" onclick={() => refresh(pin)}><RotateCcw size={13} />Refresh preview</button>
       {/if}
       {#if related.length && !pin.deleted}
@@ -232,7 +288,7 @@
           {/each}
         </div>
       {/if}
-      <h3>{pin.sample ? 'Example pin' : pin.capturedFrom === 'instagram-dm' ? `${pin.type} · DM${pin.sender ? ` (${pin.sender})` : ''}` : pin.type} <span>{new Date(pin.date).toLocaleDateString()}</span></h3>
+      <h3>{pin.sample ? 'Example pin' : pin.capturedFrom ? `${pin.type} · ${captureLabels[pin.capturedFrom]}${pin.sender ? ` (${pin.sender})` : ''}` : pin.type} <span>{new Date(pin.date).toLocaleDateString()}</span></h3>
       {#if pin.deleted}
         <h2>{pin.title}</h2>
       {:else}
@@ -257,6 +313,37 @@
       {#if pending}<p>Fetching preview…</p>
       {:else if pin.limited || unavailable}<p>This link appears expired or unavailable. Try refreshing or open the original link.</p>
       {:else if pin.description}<p>{pin.description}</p>{/if}
+      {#if metaChips.length}
+        <div class="meta-row" aria-label="Metadata">
+          {#each metaChips as item}
+            <span class="meta-chip">{item}</span>
+          {/each}
+        </div>
+      {/if}
+      {#if profile}
+        <div class="discord-info">
+          {#if profile.tag}
+            <span>{#if profile.guildBadge}<img src={profile.guildBadge} alt="" />{/if}{profile.tag}</span>
+          {/if}
+          <span>Joined Discord {new Date(profile.created).toLocaleDateString(undefined, { dateStyle: 'medium' })}</span>
+          <button class="link" onclick={() => copy(profile!.id)}>Copy ID · {profile.id}</button>
+          {#if profile.accent}
+            <button class="link" onclick={() => copy(profile!.accent!)}>Copy accent · {profile.accent}</button>
+          {/if}
+        </div>
+      {/if}
+      {#if spotifyEmbed}
+        <div class="spotify-wrap">
+          <button type="button" class="secondary spotify-toggle" aria-expanded={showSpotify}
+            onclick={() => (showSpotify = !showSpotify)}>
+            <Play size={13} />{showSpotify ? 'Hide preview' : 'Preview track'}
+          </button>
+          {#if showSpotify}
+            <iframe class="spotify-embed" src={spotifyEmbed} height="152" allow="encrypted-media"
+              loading="lazy" title={pin.title}></iframe>
+          {/if}
+        </div>
+      {/if}
       <h3>Source</h3>
       <div class="source">
         <a href={pin.url} target="_blank" rel="noreferrer" data-tip="Open link">
@@ -330,6 +417,14 @@
   .details { overflow-y: auto; flex: 1; padding: 0 15px 25px; scrollbar-width: thin; overflow-wrap: anywhere }
   .cover, .strip button, .related button { border-radius: 9px; display: block; width: 100%; overflow: hidden }
   .cover { max-height: 39dvh; box-shadow: 0 4px 13px #0002, 0 0 0 1px var(--tile-ring); cursor: zoom-in }
+  .discord-banner { border-radius: 10px; overflow: hidden; aspect-ratio: 2.5 }
+  .discord-banner img { width: 100%; height: 100%; object-fit: cover }
+  .cover.avatar { width: 96px; position: relative; border-radius: 50%; margin: 8px auto 22px; box-shadow: 0 0 0 4px var(--panel) }
+  .discord-banner + .avatar { margin-top: -42px }
+  .decoration { position: absolute; inset: -10%; width: 120%; pointer-events: none }
+  .discord-info { display: grid; justify-items: start; gap: 6px; font-size: var(--text-sm); color: var(--ink-soft) }
+  .discord-info span { display: flex; align-items: center; gap: 5px }
+  .discord-info img { width: 18px }
   .cover.previewing-source { opacity: 0 }
   .palette { position: relative; width: fit-content; padding: 7px 15px; margin: -16px auto 0; gap: 8px;
     background: var(--popover); border: 1px solid var(--popover-border); border-radius: 12px; backdrop-filter: blur(16px); box-shadow: var(--shadow) }
@@ -364,6 +459,13 @@
     color: var(--muted); font-family: var(--font-mono); font-size: var(--text-xs); font-weight: var(--weight-regular) }
   p { color: var(--muted); font-size: var(--text-base); line-height: 1.5; margin: 6px 0 }
   p.note { white-space: pre-wrap; color: var(--ink-soft) }
+  .meta-row { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0 4px }
+  .meta-chip { font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--ink-soft);
+    background: var(--panel-subtle); border: 1px solid var(--line); border-radius: 6px; padding: 2px 7px;
+    font-variant-numeric: tabular-nums; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .spotify-wrap { display: flex; flex-direction: column; gap: 8px; margin-top: 10px }
+  .spotify-toggle { width: fit-content; min-height: 30px; padding: 0 11px; font-size: var(--text-sm) }
+  .spotify-embed { width: 100%; border: 0; border-radius: 12px; background: var(--panel) }
   .chips { flex-wrap: wrap; gap: 6px }
   .chips > button { background: var(--panel); color: var(--ink-soft); padding: 5px 8px; border-radius: 7px;
     font-size: var(--text-sm); font-weight: var(--weight-medium); gap: 3px; max-width: 100% }

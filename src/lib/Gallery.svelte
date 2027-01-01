@@ -66,7 +66,7 @@
     // and smoothly breathe without fighting FLIP animations when a desktop sidebar slides width only.
     const { size, cards } = layout
     const cols = size > 0 ? Math.max(1, Math.round((width + settings.gap) / (size + settings.gap))) : 1
-    const widthChanged = lastWidth !== 0 && Math.abs(width - lastWidth) > 1
+    const widthChanged = lastWidth !== 0 && Math.abs(width - lastWidth) > 0.01
     const columnsChanged = lastColumns !== 0 && cols !== lastColumns
     if (
       !list &&

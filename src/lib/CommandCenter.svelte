@@ -2,7 +2,7 @@
   import type { Component } from 'svelte'
   import { tick, untrack } from 'svelte'
   import {
-    Search, Plus, X, ChevronLeft, Layers2, Inbox, Star, Trash2, Folder,
+    Command, Search, Plus, X, ChevronLeft, Layers2, Inbox, Star, Trash2, Folder,
     GalleryVerticalEnd, Rows2, List, LayoutDashboard, Settings2, PanelLeft,
     RotateCcw, WandSparkles, Camera, Palette, House, CodeXml, BookOpen,
     BriefcaseBusiness, Trophy, Smartphone, Link2, Check,
@@ -179,7 +179,7 @@
     e.preventDefault()
     addError = ''
     if (!addLink) {
-      addError = 'Enter a YouTube, Instagram, GitHub, Notion, or Medium link.'
+      addError = 'Enter a valid public http(s) link.'
       return
     }
     if (addDuplicate) {
@@ -394,7 +394,7 @@
             bind:this={addInputEl}
             bind:value={addUrl}
             aria-label="Pin link"
-            placeholder="Paste a YouTube, Instagram, GitHub, Notion, or Medium link…"
+            placeholder="Paste any link from YouTube, X, GitHub, Reddit, Spotify, or the web…"
             inputmode="url"
             maxlength="4096"
             autocomplete="off"
@@ -464,7 +464,7 @@
             {/if}
           {:else}
             <div class="cmd-sources-wrap">
-              <p class="cmd-hint">Paste any link from a supported source to save it to {scopeLabel(library, scope)}.</p>
+              <p class="cmd-hint">Paste any public link to save it to {scopeLabel(library, scope)}.</p>
               <div class="cmd-sources">
                 {#each sources as s (s)}
                   <span><Source source={s} size={14} />{s}</span>
@@ -484,7 +484,7 @@
       </form>
     {:else}
       <div class="cmd-head">
-        <Search size={16} />
+        <Command size={16} />
         <div class="cmd-input-wrap">
           <input
             bind:this={inputEl}

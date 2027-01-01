@@ -1,6 +1,6 @@
 # Starlight
 
-Starlight is a personal library of YouTube, Instagram, GitHub, Notion and Medium links. It uses Svelte 5, Motion for JavaScript, SvelteKit's Node adapter and browser local storage.
+Starlight is a personal library supporting 20 sources — YouTube, Instagram, GitHub, Notion, Medium, X, Bluesky, Reddit, Hacker News, Substack, Spotify, Figma, Dribbble, Pinterest, Letterboxd, Goodreads, arXiv, npm, Discord, and universal Web links. It uses Svelte 5, Motion for JavaScript, SvelteKit's Node adapter, browser local storage, and optional local server persistence.
 
 ## Interactive card gallery
 
@@ -26,28 +26,42 @@ The last step uses installed Google Chrome with an isolated profile. It reads th
 
 ## Using the library
 
-- Click **+** or paste a URL outside a text field to add a pin. Only the link is required. Add a title, note, comma-separated tags or several collections under **Add details**. Inbox shows pins without collections.
+- Open the Command Center with **⌘ K** / **Ctrl K** (or press **N**, or paste a URL outside a text field) to save any public link. Add a title, note, comma-separated tags or collections under **Add details**. Inbox shows pins without collections.
 - Click a card for its details. Use the expand icon or press Space on a focused card to view the cover. Arrow keys step through the current results. Escape closes the preview. Follow the source link to view the original.
-- Search with **⌘ K** or **Ctrl K** within the current view. The filter button narrows results by source, type, tag and save date. Related pins use shared tags and collections.
-- Use **…** to switch between Cards, List, Timeline and Canvas. In Canvas, drag a grip or focus it and press the arrow keys. Positions and view preferences persist locally.
-- GitHub pins render as **Overview** cards showing repository details (owner, avatar, description, language, stars and forks).
-- Select with the circles, ⌘/Ctrl-click or Shift-click. The toolbar can add tags or collections, favorite pins, export a selection or move it to Trash. Restore pins from Trash or permanently delete them there.
-- **Settings** exports the library as JSON and can remove all example pins. The starter library links to individual videos, Instagram posts and reels, repositories, articles and Notion templates.
+- Filter by source, type, tag and save date from the top bar. Search matches titles, notes, tags, collections, and structured metadata (author, handle, subreddit, and domain). Related pins use shared tags and collections.
+- Use **…** or the view switcher to toggle between Cards, List, Timeline and Canvas. In Canvas, drag a grip or focus it and press the arrow keys. Positions and view preferences persist locally.
+- Select with the circles, ⌘/Ctrl-click or Shift-click. The dock morphs into a selection bar to add tags or collections, favorite pins, export a selection or move it to Trash. Restore pins from Trash or permanently delete them there.
 
-## Data and previews
+## Supported sources & rich structured cards
 
-Use the same browser profile, hostname and port to access the same local library (`starlight.v1`). New libraries start with 28 examples. Libraries with older examples get a one-time replacement, keeping personal saves, notes and collections. Libraries that already removed all examples stay as they are. Clearing site data removes saves. There is no account or cloud sync.
+Starlight recognizes 19 dedicated platforms and falls back to **Web** for any public `http(s)` URL (blocking localhost, private IPs, and non-public hostnames with SSRF guards).
 
-Saving writes to browser storage before requesting public metadata via `POST /api/preview`. The server uses YouTube oEmbed for videos, crawler User-Agent metadata fetching (with optional `INSTAGRAM_OEMBED_TOKEN` support) and canonical URL normalization for Instagram posts and reels, and `parse5` header parsing for other links. It follows redirects only within a supported source. For public GitHub repositories, it also requests the language, stars and forks from GitHub’s API. These counts are snapshots. Rate limits, private pages and missing images may limit the available previews. External thumbnail hosts receive image requests. Exported JSON contains links and metadata, not copies of media.
+- **Rich structured cards** render automatically for image-less items from **GitHub** (repository overview), **Hacker News**, **X**, **Bluesky**, **arXiv**, **npm**, **Reddit**, and **Discord**, displaying source-specific metadata such as points, comments, likes, authors, versions, weekly downloads, or server member counts.
+- **Spotify** links (tracks, albums, playlists, episodes) include an inline Spotify embed preview inside the inspector and preview modal.
 
-## Instagram DM capture (Instagram API with Instagram Login)
+## Capture channels
 
-Starlight integrates with the **Instagram API with Instagram Login** (no Facebook Page required) using the `instagram_business_basic` and `instagram_business_manage_messages` scopes so posts and reels sent via DM — including self-messages (`is_self: true`) — are added to your library automatically:
+Open **Settings → Integrations** to configure automatic capture channels. Incoming links stream into the library in real time over `/api/capture/stream` and `/api/capture/inbox`:
 
-1. Copy `.env.example` to `.env` and set `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, and `INSTAGRAM_WEBHOOK_VERIFY_TOKEN` from **App Dashboard → Instagram → API setup with Instagram login**.
-2. Add `<your-origin>/api/instagram/callback` as an OAuth redirect URI and `<your-origin>/api/instagram/webhook` as your Meta Webhooks callback URL (subscribed to `messages`).
-3. Open **Settings → Instagram DM capture** and click **Connect with Instagram Login**. Starlight exchanges the OAuth code for a 60-day long-lived Instagram User access token, subscribes your account to `messages` webhooks, and listens in real time over `/api/instagram/stream`.
-4. You can also pull recent DMs on demand with **Sync recent DMs** (Conversations API) or run a local dry run with **Test DM capture locally**.
+- **Instagram DM**: Connects via the **Instagram API with Instagram Login** (`instagram_business_basic`, `instagram_business_manage_messages`) so shared posts and reels — including self-messages (`is_self: true`) — are captured automatically via `/api/instagram/webhook` or pulled on demand with **Sync DMs**. Configure `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, and `INSTAGRAM_WEBHOOK_VERIFY_TOKEN` in `.env` (or in-app under **Settings → Integrations → Instagram**).
+- **Telegram Bot**: Connect a `@BotFather` token, optionally restrict `allowedChatIds`, and capture links + `#tags` + notes via `/api/telegram/webhook` (`X-Telegram-Bot-Api-Secret-Token`) or on-demand polling (`getUpdates`).
+- **Discord profiles** — Paste `https://discord.com/users/<id>` to save a profile. Starlight automatically fetches public profile details, including the avatar, banner, badges and account creation date. It uses Discord directly with a configured bot token. Otherwise it sends only the Discord user ID to [JAPI](https://docs.japi.rest/). Set `DISCORD_PUBLIC_LOOKUP=false` to disable JAPI. Register a Discord User command (type 2) to save profiles directly from the user context menu without a bot token.
+- **Discord**: Verify signed Interactions (`/api/discord/interactions` with Ed25519) for the `/save` slash command and message or user context menus, or sync watched Discord channels into target collections with snowflake pagination.
+- **Universal Capture API, Bookmarklet & Apple Shortcut**: Send `POST /api/capture` (CORS-enabled) with `Authorization: Bearer <token>` from scripts, Apple Shortcuts, or the one-click Bookmarklet in **Settings → Integrations → Capture API**.
+- **Browser Extension**: Load the zero-build Manifest V3 extension in [extension/](extension/README.md) unpacked in Chrome, Arc, Brave, or Edge to clip tabs, selections, and context-menu links.
+
+## Account syncs & bookmarks import
+
+- **Account syncs** (`POST /api/sync` or **Settings → Integrations → Sync**): Import **GitHub Stars** (username or PAT), **Reddit Saved** (private `.json`/`.rss` feed URL or OAuth), and **YouTube Playlists** (zero-key Atom RSS fallback or Data API v3).
+- **Export & Import** (**Settings → Data & Shortcuts**): Export your library as JSON, or import a Starlight JSON backup or browser **Netscape Bookmarks HTML** export (preserving folder names as collections and `ADD_DATE` timestamps).
+
+## Data, thumbnails & server persistence
+
+New libraries start in browser storage (`starlight.v1`) with 28 starter examples across the five core sources. Libraries with older examples get a one-time upgrade while keeping personal saves, notes, and collections.
+
+- **Metadata previews** (`POST /api/preview`): Uses source APIs/oEmbed (`fxtwitter`, Bluesky public API, Hacker News Firebase, Spotify/Figma/YouTube oEmbed, arXiv Atom, npm registry/downloads, Reddit JSON, Discord invites and user profiles) and SSRF-checked `parse5` HTML parsing for general web pages.
+- **Local thumbnail caching** (`/api/media/cache` & `/api/media/[file]`): Optionally downloads remote thumbnails (up to 5 MiB, raster images only) to `.starlight/media` so pins stay viewable even after signed CDN URLs (such as Meta `oe=` links) expire.
+- **Server library persistence** (`/api/library`): Optionally mirrors your library to `.starlight/library.json` on the local Starlight server, and lets background webhooks append captured pins even when no browser tab is open.
 
 ## Assets
 

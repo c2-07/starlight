@@ -1,12 +1,27 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
-  import { Link2, Star, FolderPlus, ChevronDown, Check, Pin as PinIcon, Plus, Download, Copy } from './icons.ts'
+  import {
+    Link2, Star, FolderPlus, ChevronDown, Check, Pin as PinIcon, Plus, Download, Upload, HardDrive, RefreshCw,
+  } from './icons.ts'
   import { parseLink, parseTags } from './library.ts'
   import { glideX } from './motion.ts'
   import { themes } from './themes.ts'
   import Dialog from './Dialog.svelte'
   import Source from './Source.svelte'
-  import type { Collection, Library, NonConfirmTask, Pin, Settings, WebhookConfig } from './types.ts'
+  import IntegrationsPanel from './IntegrationsPanel.svelte'
+  import type {
+    CapturedItem,
+    Collection,
+    IntegrationsPublicConfig,
+    Library,
+    NonConfirmTask,
+    ParsedLink,
+    Pin,
+    Settings,
+    WebhookConfig,
+  } from './types.ts'
+
+  export type ImportedBookmark = ParsedLink & { collectionHint?: string; addedAt?: number }
 
   let {
     task,
@@ -19,8 +34,16 @@
     confirm,
     update,
     dmConfig,
+    integrationsConfig,
     notify,
     refreshConfig,
+    refreshIntegrations,
+    onCaptured,
+    onImportBookmarks,
+    onImportLibrary,
+    onServerSyncNow,
+    onServerRestore,
+    serverSyncStatus = '',
   }: {
     task: NonConfirmTask
     library: Library
@@ -32,8 +55,16 @@
     confirm: (title: string, body: string, label: string, action: () => boolean) => void
     update?: (patch: Partial<Settings>) => boolean
     dmConfig?: WebhookConfig
+    integrationsConfig?: IntegrationsPublicConfig
     notify?: (text: string) => void
     refreshConfig?: () => Promise<void>
+    refreshIntegrations?: () => Promise<void>
+    onCaptured?: (items: CapturedItem[]) => Promise<void> | void
+    onImportBookmarks?: (bookmarks: ImportedBookmark[]) => void
+    onImportLibrary?: (incoming: { pins: Pin[]; collections?: Collection[] }) => void
+    onServerSyncNow?: () => Promise<void>
+    onServerRestore?: () => Promise<void>
+    serverSyncStatus?: string
   } = $props()
 
   const initialTask = untrack(() => task)
@@ -60,14 +91,17 @@
   let details = $state(!!pin)
   let creating = $state(false)
   let error = $state('')
-  let setupOpen = $state(false)
-  let settingsTab = $state<'general' | 'instagram' | 'data'>('general')
+  let settingsTab = $state<'general' | 'integrations' | 'data'>('general')
   let tabListEl = $state<HTMLDivElement | undefined>()
   let tabPillEl = $state<HTMLSpanElement | undefined>()
+  let fileInputEl = $state<HTMLInputElement | undefined>()
+  let importBusy = $state(false)
+  let importError = $state('')
+  let serverBusy = $state<'sync' | 'restore' | ''>('')
   let tabMounted = false
-  const settingsTabs: ['general' | 'instagram' | 'data', string][] = [
+  const settingsTabs: ['general' | 'integrations' | 'data', string][] = [
     ['general', 'General'],
-    ['instagram', 'Instagram DM'],
+    ['integrations', 'Integrations'],
     ['data', 'Data & Shortcuts'],
   ]
   const shortcuts: [string, string][] = [
@@ -80,6 +114,31 @@
     ['Close overlay or clear', 'Esc'],
     ['Move selected to trash', 'Delete'],
   ]
+
+  const emptyInstagram: WebhookConfig = {
+    configured: false,
+    oauthConfigured: false,
+    hasVerifyToken: false,
+    hasAppSecret: false,
+    hasAccessToken: false,
+    autoReply: false,
+    account: { connected: false },
+  }
+
+  let effectiveIntegrations = $derived<IntegrationsPublicConfig>(
+    integrationsConfig ?? {
+      instagram: dmConfig ?? emptyInstagram,
+      telegram: { configured: false, hasSecretToken: false, allowedChatIds: [], autoReply: false },
+      discord: { configured: false, hasBotToken: false, hasPublicKey: false, channels: [] },
+      sync: {
+        hasGithubToken: false,
+        redditFeedConfigured: false,
+        hasRedditToken: false,
+        hasYoutubeApiKey: false,
+      },
+      capture: { token: '', enabled: false },
+    },
+  )
 
   function syncTabPill(instant = false): void {
     if (!tabListEl || !tabPillEl) return
@@ -112,20 +171,7 @@
       tabMounted = true
     })
   })
-  let tokenInput = $state('')
-  let tokenBusy = $state(false)
-  let tokenError = $state('')
-  let appIdInput = $state(untrack(() => dmConfig?.appId || ''))
-  let appSecretInput = $state('')
-  let appBusy = $state(false)
-  let appMessage = $state('')
-  let testUrl = $state('')
-  let testNote = $state('')
-  let testBusy = $state(false)
-  let testMessage = $state('')
-  let syncBusy = $state(false)
-  let webhookUrl = $derived(typeof location !== 'undefined' ? `${location.origin}/api/instagram/webhook` : '/api/instagram/webhook')
-  let callbackUrl = $derived(typeof location !== 'undefined' ? `${location.origin}/api/instagram/callback` : '/api/instagram/callback')
+
   let chosen = $state<string[]>(
     untrack(() => pin?.collections || (kind === 'pin' && library.collections.some((c) => c.id === scope) ? [scope] : [])),
   )
@@ -172,7 +218,7 @@
     if (creating && name.trim() && !createGroup()) return
     if (kind === 'pin') {
       if (!link) {
-        error = 'Enter a YouTube, Instagram, GitHub, Notion or Medium link.'
+        error = 'Enter a valid public http(s) link.'
         return
       }
       if (duplicate) {
@@ -211,138 +257,83 @@
     if (persist({ ...library, pins, collections: groups })) done(kind === 'tags' ? 'Tags added' : 'Added to collections')
   }
 
-  async function copyText(value: string, label: string): Promise<void> {
+  async function handleImportFile(e: Event): Promise<void> {
+    const input = e.currentTarget as HTMLInputElement
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file) return
+    importError = ''
+    importBusy = true
     try {
-      await navigator.clipboard.writeText(value)
-      notify?.(`${label} copied`)
-    } catch {
-      notify?.('Clipboard access is unavailable')
-    }
-  }
-
-  async function syncRecentDms(): Promise<void> {
-    syncBusy = true
-    try {
-      const res = await fetch('/api/instagram/inbox', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'sync_dms' }),
-      })
-      const data = (await res.json().catch(() => ({}))) as { items?: unknown[]; error?: string }
-      if (!res.ok) {
-        notify?.(data.error || 'Could not sync Instagram DMs')
+      const text = await file.text()
+      const lower = file.name.toLowerCase()
+      if (lower.endsWith('.html') || lower.endsWith('.htm')) {
+        const res = await fetch('/api/integrations', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'import_bookmarks', html: text }),
+        })
+        const data = (await res.json().catch(() => ({}))) as {
+          bookmarks?: ImportedBookmark[]
+          error?: string
+        }
+        if (!res.ok) {
+          importError = data.error || 'Could not parse bookmarks HTML.'
+        } else if (!data.bookmarks?.length) {
+          importError = 'No public links found in that bookmarks file.'
+        } else {
+          onImportBookmarks?.(data.bookmarks)
+        }
       } else {
-        await refreshConfig?.()
-        const count = data.items?.length || 0
-        notify?.(count ? `Synced ${count} ${count === 1 ? 'link' : 'links'} from Instagram DMs` : 'No new links found in recent DMs')
+        let parsed: unknown
+        try {
+          parsed = JSON.parse(text)
+        } catch {
+          importError = 'File is not valid JSON.'
+          return
+        }
+        const incomingPins = Array.isArray(parsed)
+          ? parsed
+          : parsed && typeof parsed === 'object' && Array.isArray((parsed as { pins?: unknown }).pins)
+            ? (parsed as { pins: unknown[] }).pins
+            : null
+        if (!incomingPins) {
+          importError = 'JSON file must be a Starlight library or pin export.'
+          return
+        }
+        const incomingCollections =
+          !Array.isArray(parsed) &&
+          parsed &&
+          typeof parsed === 'object' &&
+          Array.isArray((parsed as { collections?: unknown }).collections)
+            ? ((parsed as { collections: Collection[] }).collections)
+            : undefined
+        onImportLibrary?.({ pins: incomingPins as Pin[], collections: incomingCollections })
       }
     } catch {
-      notify?.('Could not reach the Instagram sync endpoint')
+      importError = 'Could not read that file.'
     } finally {
-      syncBusy = false
+      importBusy = false
     }
   }
 
-  async function connectToken(e: SubmitEvent): Promise<void> {
-    e.preventDefault()
-    tokenError = ''
-    if (!tokenInput.trim()) return
-    tokenBusy = true
+  async function runServerSync(): Promise<void> {
+    if (!onServerSyncNow) return
+    serverBusy = 'sync'
     try {
-      const res = await fetch('/api/instagram/inbox', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'connect_token', token: tokenInput.trim() }),
-      })
-      const data = (await res.json().catch(() => ({}))) as { error?: string; config?: WebhookConfig }
-      if (!res.ok) {
-        tokenError = data.error || 'Could not verify that Instagram token.'
-      } else {
-        tokenInput = ''
-        await refreshConfig?.()
-        const user = data.config?.account?.username
-        notify?.(user ? `Connected @${user}` : 'Connected Instagram account')
-      }
-    } catch {
-      tokenError = 'Could not reach the server.'
+      await onServerSyncNow()
     } finally {
-      tokenBusy = false
+      serverBusy = ''
     }
   }
 
-  async function saveAppCredentials(e: SubmitEvent): Promise<void> {
-    e.preventDefault()
-    appMessage = ''
-    if (!appIdInput.trim()) {
-      appMessage = 'Enter your Instagram App ID.'
-      return
-    }
-    appBusy = true
+  async function runServerRestore(): Promise<void> {
+    if (!onServerRestore) return
+    serverBusy = 'restore'
     try {
-      const res = await fetch('/api/instagram/inbox', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'save_app', appId: appIdInput.trim(), appSecret: appSecretInput.trim() }),
-      })
-      const data = (await res.json().catch(() => ({}))) as { error?: string }
-      if (!res.ok) {
-        appMessage = data.error || 'Could not save credentials.'
-      } else {
-        appSecretInput = ''
-        await refreshConfig?.()
-        appMessage = 'Saved. You can now use Connect with Instagram.'
-      }
-    } catch {
-      appMessage = 'Could not reach the server.'
+      await onServerRestore()
     } finally {
-      appBusy = false
-    }
-  }
-
-  async function disconnectInstagram(): Promise<void> {
-    try {
-      const res = await fetch('/api/instagram/inbox', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'disconnect' }),
-      })
-      if (res.ok) {
-        await refreshConfig?.()
-        notify?.('Disconnected Instagram account')
-      }
-    } catch {
-      notify?.('Could not disconnect Instagram account')
-    }
-  }
-
-  async function simulateDm(e: SubmitEvent): Promise<void> {
-    e.preventDefault()
-    testMessage = ''
-    if (!parseLink(testUrl)) {
-      testMessage = 'Enter a valid Instagram post or reel link.'
-      return
-    }
-    testBusy = true
-    try {
-      const res = await fetch('/api/instagram/inbox', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'simulate', url: testUrl, note: testNote }),
-      })
-      const data = (await res.json().catch(() => ({}))) as { error?: string }
-      if (!res.ok) {
-        testMessage = data.error || 'Could not simulate DM capture.'
-      } else {
-        testUrl = ''
-        testNote = ''
-        testMessage = library.settings.dmAutoCapture
-          ? 'Sent to webhook — captured automatically.'
-          : 'Queued in DM inbox. Enable auto-add to import it.'
-      }
-    } catch {
-      testMessage = 'Could not reach the local webhook endpoint.'
-    } finally {
-      testBusy = false
+      serverBusy = ''
     }
   }
 </script>
@@ -399,6 +390,19 @@
           <span>Show expired or invalid links</span>
           <span class={['pill', { on: library.settings.expired }]}>{library.settings.expired ? 'On' : 'Off'}</span>
         </button>
+        <button type="button" class="toggle" aria-pressed={library.settings.cacheThumbnails}
+          onclick={() => update?.({ cacheThumbnails: !library.settings.cacheThumbnails })}>
+          <span>Cache thumbnails locally</span>
+          <span class={['pill', { on: library.settings.cacheThumbnails }]}>{library.settings.cacheThumbnails ? 'On' : 'Off'}</span>
+        </button>
+        <button type="button" class="toggle" aria-pressed={library.settings.serverSync}
+          onclick={() => update?.({ serverSync: !library.settings.serverSync })}>
+          <span class="toggle-meta">
+            <span>Server library sync</span>
+            {#if serverSyncStatus}<small class="sync-note">{serverSyncStatus}</small>{/if}
+          </span>
+          <span class={['pill', { on: library.settings.serverSync }]}>{library.settings.serverSync ? 'On' : 'Off'}</span>
+        </button>
         <div class="settings-block">
           <span class="label">Theme</span>
           <div class="theme-pills" role="group" aria-label="Quick theme">
@@ -412,135 +416,66 @@
             {/each}
           </div>
         </div>
-        <p class="hint">Starlight stores your library locally in this browser. Clearing site data removes your pins.</p>
+        <p class="hint">Starlight stores your library locally in this browser and can mirror backups to your local server.</p>
       </div>
-    {:else if settingsTab === 'instagram'}
-      <div class="tab-panel" role="tabpanel" aria-labelledby="settings-tab-instagram">
-        <div class="dm-head">
-          <h3><Source source="Instagram" size={16} />Instagram DM capture</h3>
-          <span class={['badge', { ready: dmConfig?.account?.connected }]}>
-            {#if dmConfig?.account?.connected}
-              {dmConfig.account.username ? `@${dmConfig.account.username}` : 'Connected'}
-            {:else}
-              Not connected
-            {/if}
-          </span>
-        </div>
-        <p>DM any post or reel to your Instagram professional account to save it here automatically.</p>
-        <div class="dm-grid">
-          {#if dmConfig?.account?.connected}
-            <div class="account-box">
-              <div>
-                <strong>{dmConfig.account.username ? `@${dmConfig.account.username}` : 'Instagram account'}</strong>
-                <small>
-                  {dmConfig.account.subscribed ? 'Connected · Auto-capturing DMs' : 'Connected · Ready to sync DMs'}
-                </small>
-              </div>
-              <div class="account-actions">
-                <button type="button" class="secondary" disabled={syncBusy} onclick={syncRecentDms}>
-                  {syncBusy ? 'Syncing…' : 'Sync DMs'}
-                </button>
-                {#if dmConfig.account.source === 'oauth'}
-                  <button type="button" class="danger" onclick={disconnectInstagram}>Disconnect</button>
-                {/if}
-              </div>
-            </div>
-            <button type="button" class="toggle" aria-pressed={library.settings.dmAutoCapture}
-              onclick={() => update?.({ dmAutoCapture: !library.settings.dmAutoCapture })}>
-              <span>Auto-add captured DMs</span>
-              <span class={['pill', { on: library.settings.dmAutoCapture }]}>{library.settings.dmAutoCapture ? 'On' : 'Off'}</span>
-            </button>
-            <div class="dm-row">
-              <label class="field">
-                Save to
-                <select value={library.settings.dmCollection || ''} onchange={e => update?.({ dmCollection: e.currentTarget.value })}>
-                  <option value="">Inbox</option>
-                  {#each library.collections as c (c.id)}
-                    <option value={c.id}>{c.name}</option>
-                  {/each}
-                </select>
-              </label>
-              <label class="field">
-                Default tag
-                <input value={library.settings.dmTag || ''} placeholder="instagram-dm" maxlength="120"
-                  oninput={e => update?.({ dmTag: e.currentTarget.value })} />
-              </label>
-            </div>
-          {:else}
-            {#if dmConfig?.oauthConfigured}
-              <a class="primary ig-connect" href="/api/instagram/auth">
-                <Source source="Instagram" size={15} />Connect with Instagram
-              </a>
-            {/if}
-            <form class="connect-form" onsubmit={connectToken}>
-              <div class="inline">
-                <input type="password" placeholder="Paste Instagram access token" aria-label="Instagram access token"
-                  bind:value={tokenInput} autocomplete="off" />
-                <button class="primary" type="submit" disabled={tokenBusy || !tokenInput.trim()}>
-                  {tokenBusy ? 'Connecting…' : 'Connect'}
-                </button>
-              </div>
-              {#if tokenError}<p class="error" role="alert">{tokenError}</p>{/if}
-              <p class="hint">In Meta App Dashboard → Instagram → click <strong>Generate token</strong> and paste it here.</p>
-            </form>
-          {/if}
-
-          <button type="button" class="disclose" aria-expanded={setupOpen} onclick={() => setupOpen = !setupOpen}>
-            {setupOpen ? 'Hide setup & test tools' : 'OAuth, webhook & local test'}<ChevronDown size={15} />
-          </button>
-          {#if setupOpen}
-            <div class="setup-panel">
-              <form class="sim" onsubmit={saveAppCredentials}>
-                <span class="label">1-click Instagram Login (optional)</span>
-                <div class="dm-row">
-                  <input placeholder="Instagram App ID" aria-label="Instagram App ID" bind:value={appIdInput} />
-                  <input type="password" placeholder={dmConfig?.hasAppSecret ? 'App Secret (saved)' : 'Instagram App Secret'}
-                    aria-label="Instagram App Secret" bind:value={appSecretInput} autocomplete="off" />
-                </div>
-                <div class="inline">
-                  <button class="secondary" type="submit" disabled={appBusy}>{appBusy ? 'Saving…' : 'Save OAuth app'}</button>
-                  {#if appMessage}<span class="status">{appMessage}</span>{/if}
-                </div>
-              </form>
-              <div class="copy-row">
-                <span>Webhook URL</span>
-                <button type="button" class="secondary" onclick={() => copyText(webhookUrl, 'Webhook URL')}><Copy size={13} />Copy</button>
-              </div>
-              {#if dmConfig?.verifyToken}
-                <div class="copy-row">
-                  <span>Verify token <code>{dmConfig.verifyToken}</code></span>
-                  <button type="button" class="secondary" onclick={() => copyText(dmConfig.verifyToken || '', 'Verify token')}><Copy size={13} />Copy</button>
-                </div>
-              {/if}
-              <div class="copy-row">
-                <span>OAuth redirect URI</span>
-                <button type="button" class="secondary" onclick={() => copyText(callbackUrl, 'Redirect URI')}><Copy size={13} />Copy</button>
-              </div>
-              <form class="sim" onsubmit={simulateDm}>
-                <span class="label">Test DM capture locally</span>
-                <input placeholder="Paste an Instagram post or reel URL" bind:value={testUrl} inputmode="url" required />
-                <input placeholder="Optional note" bind:value={testNote} maxlength="300" />
-                <div class="inline">
-                  <button class="secondary" type="submit" disabled={testBusy}>{testBusy ? 'Capturing…' : 'Simulate DM'}</button>
-                  {#if testMessage}<span class="status">{testMessage}</span>{/if}
-                </div>
-              </form>
-            </div>
-          {/if}
-        </div>
+    {:else if settingsTab === 'integrations'}
+      <div class="tab-panel" role="tabpanel" aria-labelledby="settings-tab-integrations">
+        <IntegrationsPanel
+          {library}
+          config={effectiveIntegrations}
+          {update}
+          {notify}
+          refreshIntegrations={refreshIntegrations ?? refreshConfig}
+          {onCaptured}
+        />
       </div>
     {:else}
       <div class="tab-panel" role="tabpanel" aria-labelledby="settings-tab-data">
         <div class="settings-block">
-          <span class="label">Export</span>
-          <p class="hint">Download all pins and collections as a JSON backup.</p>
-          <button class="secondary fit" onclick={() => download(library)}><Download size={16} />Export library as JSON</button>
+          <span class="label">Export & import</span>
+          <p class="hint">Export a JSON backup, or import a Starlight JSON file or browser bookmarks HTML.</p>
+          <div class="action-row">
+            <button type="button" class="secondary fit" onclick={() => download(library)}>
+              <Download size={15} />Export library as JSON
+            </button>
+            <button type="button" class="secondary fit" disabled={importBusy}
+              onclick={() => fileInputEl?.click()}>
+              <Upload size={15} />{importBusy ? 'Importing…' : 'Import JSON or Bookmarks HTML'}
+            </button>
+            <input
+              bind:this={fileInputEl}
+              hidden
+              tabindex="-1"
+              aria-hidden="true"
+              type="file"
+              accept=".json,.html,.htm"
+              onchange={handleImportFile}
+            />
+          </div>
+          {#if importError}<p class="error" role="alert">{importError}</p>{/if}
+        </div>
+        <div class="settings-block">
+          <span class="label">Server backup</span>
+          <p class="hint">
+            Push your local library to the Starlight server or restore the latest snapshot.
+            {#if serverSyncStatus} ({serverSyncStatus}){/if}
+          </p>
+          <div class="action-row">
+            <button type="button" class="secondary fit" disabled={serverBusy !== '' || !onServerSyncNow}
+              onclick={runServerSync}>
+              <HardDrive size={15} />{serverBusy === 'sync' ? 'Syncing…' : 'Sync to server'}
+            </button>
+            <button type="button" class="secondary fit" disabled={serverBusy !== '' || !onServerRestore}
+              onclick={runServerRestore}>
+              <RefreshCw size={15} />{serverBusy === 'restore' ? 'Restoring…' : 'Restore from server'}
+            </button>
+          </div>
         </div>
         {#if library.pins.some(p => p.sample)}
           <div class="settings-block">
             <span class="label">Starter examples</span>
             <p class="hint">Remove the starter links while keeping your own pins and collections.</p>
-            <button class="danger fit" onclick={() => confirm('Remove example pins?', 'Your own pins and collections will stay in the library.', 'Remove examples',
+            <button type="button" class="danger fit" onclick={() => confirm('Remove example pins?', 'Your own pins and collections will stay in the library.', 'Remove examples',
               () => persist({ ...library, pins: library.pins.filter(p => !p.sample) }))}>Remove example pins</button>
           </div>
         {/if}
@@ -559,9 +494,9 @@
       {#if kind === 'pin'}
         <div class="url">
           {#if link}<Source source={link.source} size={18} />{:else}<Link2 size={18} />{/if}
-          <input aria-label="Link" placeholder="Paste a link" bind:value={url} inputmode="url" maxlength="4096" autocomplete="off" required />
+          <input aria-label="Link" placeholder="Paste any link" bind:value={url} inputmode="url" maxlength="4096" autocomplete="off" required />
         </div>
-        {#if !link}<p>YouTube, Instagram, GitHub, Notion or Medium</p>{/if}
+        {#if !link}<p>Paste any link — YouTube, Instagram, GitHub, X, Reddit, Spotify, Discord, and the web</p>{/if}
         <button type="button" class="disclose" aria-expanded={details} onclick={() => details = !details}>
           {details ? 'Hide details' : 'Add details'}<ChevronDown size={15} />
         </button>
@@ -620,6 +555,7 @@
   .tab-panel { display: flex; flex-direction: column; gap: 12px }
   .settings-block { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 11px;
     background: var(--panel-subtle); border: 1px solid var(--line) }
+  .action-row { display: flex; flex-wrap: wrap; gap: 8px }
   .fit { width: fit-content }
   .theme-pills { display: flex; flex-wrap: wrap; gap: 6px }
   .theme-pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 8px;
@@ -635,40 +571,19 @@
   .shortcuts dd { margin: 0 }
   kbd { font-family: var(--font-mono); font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--ink);
     background: var(--elevated); padding: 2px 6px; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--line-strong) }
-  form, label, .field { display: flex; flex-direction: column; gap: 14px }
+  form, label { display: flex; flex-direction: column; gap: 14px }
   label, legend, .label { font-size: var(--text-base); font-weight: var(--weight-semibold); gap: 6px; color: var(--ink) }
-  .field { gap: 6px }
-  input, textarea, select { width: 100%; display: block; font: inherit; font-size: var(--text-md); font-weight: var(--weight-regular); background: var(--panel);
+  input, textarea { width: 100%; display: block; font: inherit; font-size: var(--text-md); font-weight: var(--weight-regular); background: var(--panel);
     color: var(--ink); padding: 10px 12px; border-radius: 9px; border: 1px solid var(--line); resize: vertical }
   input::placeholder, textarea::placeholder { color: var(--muted) }
-  input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent-ring); outline-offset: 0; border-color: var(--accent); background: var(--elevated) }
-  .dm-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 2px }
-  .dm-head h3 { display: flex; align-items: center; gap: 7px; margin: 0; font-size: var(--text-md); font-weight: var(--weight-semibold); color: var(--ink) }
-  .badge { font-size: var(--text-xs); font-weight: var(--weight-semibold); padding: 3px 8px; border-radius: 99px; background: var(--panel); color: var(--muted) }
-  .badge.ready { background: var(--success-bg); color: var(--success-ink) }
-  .dm-grid { display: flex; flex-direction: column; gap: 10px }
-  .dm-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
-  .ig-connect { width: fit-content }
-  .connect-form { gap: 8px }
-  .connect-form .inline, .sim .inline { margin-top: 0 }
-  .account-box { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-    padding: 10px 12px; border-radius: 10px; background: var(--success-bg); border: 1px solid var(--success-border) }
-  .account-box strong { display: block; font-size: var(--text-base); color: var(--ink) }
-  .account-box small { font-size: var(--text-sm); color: var(--success-ink) }
-  .account-actions { display: flex; gap: 6px; flex-wrap: wrap }
-  .setup-panel { display: flex; flex-direction: column; gap: 8px }
-  .copy-row { display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 6px 8px 6px 10px; border-radius: 9px; background: var(--panel-subtle); border: 1px solid var(--line); font-size: var(--text-sm); color: var(--ink) }
-  .copy-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-  .copy-row button { min-height: 28px; padding: 0 9px; font-size: var(--text-sm) }
-  .toggle { display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; border-radius: 9px;
-    background: var(--panel); font-size: var(--text-base); font-weight: var(--weight-medium); color: var(--ink) }
-  .pill { font-size: var(--text-xs); font-weight: var(--weight-semibold); padding: 2px 8px; border-radius: 99px; background: var(--panel-hover); color: var(--muted) }
+  input:focus, textarea:focus { outline: 2px solid var(--accent-ring); outline-offset: 0; border-color: var(--accent); background: var(--elevated) }
+  .toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; border-radius: 9px;
+    background: var(--panel); font-size: var(--text-base); font-weight: var(--weight-medium); color: var(--ink); text-align: left }
+  .toggle-meta { display: flex; flex-direction: column; gap: 2px }
+  .sync-note { font-size: var(--text-xs); font-weight: var(--weight-regular); color: var(--muted) }
+  .pill { font-size: var(--text-xs); font-weight: var(--weight-semibold); padding: 2px 8px; border-radius: 99px; background: var(--panel-hover); color: var(--muted); flex: none }
   .pill.on { background: var(--accent-soft); color: var(--accent-soft-ink) }
   .hint { font-size: var(--text-sm); margin: 0; color: var(--muted) }
-  code { font-family: var(--font-mono); font-size: var(--text-xs); background: var(--panel-subtle); padding: 1px 5px; border-radius: 4px; color: var(--ink) }
-  .sim { gap: 8px; padding: 10px; border-radius: 10px; background: var(--panel-subtle); border: 1px solid var(--line) }
-  .status { font-size: var(--text-sm); color: var(--muted) }
   .url { position: relative }
   .url :global(svg), .url :global(.source-icon) { position: absolute; left: 12px; top: 13px; color: var(--muted) }
   .url input { padding-left: 40px; height: 44px; font-size: var(--text-base); font-family: var(--font-mono) }

@@ -99,12 +99,14 @@ export function panelIn(node: HTMLElement, params: PanelTransitionParams): Trans
   }
 
   if (side === 'left') {
-    const startX = -24
-    const anim = floating
-      ? animate(node, { x: [startX, 0], opacity: [0.4, 1] }, springs.peekIn)
-      : animate(node, { x: [startX, 0], opacity: [0, 1] }, { duration: 0.24, ease: notionEase })
-    panelAnims.set(node, [anim])
-    anim.finished
+    const anims: Array<ReturnType<typeof animate>> = floating
+      ? [
+          animate(node, { x: [-28, 0] }, springs.peekIn),
+          animate(node, { opacity: [0, 1] }, { duration: 0.12, ease: notionEase }),
+        ]
+      : [animate(node, { x: [-24, 0], opacity: [0, 1] }, { duration: 0.24, ease: notionEase })]
+    panelAnims.set(node, anims)
+    Promise.all(anims.map((a) => a.finished))
       .then(() => {
         if (panelGens.get(node) === gen) {
           node.style.transform = ''

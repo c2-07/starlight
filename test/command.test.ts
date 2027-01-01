@@ -52,6 +52,23 @@ test('supported URLs offer quick save scoped to active collection and details', 
   assert.equal(items[1].kind, 'save-url-details')
 })
 
+test('generic Web URLs offer save-url with Web source', () => {
+  const library = makeLibrary()
+  const items = buildCommandItems({
+    input: 'https://example.com/docs',
+    library,
+    scope: 'All pins',
+    filters: {},
+    activeQuery: '',
+  })
+  assert.equal(items[0].kind, 'save-url')
+  if (items[0].kind === 'save-url') {
+    assert.equal(items[0].parsed.source, 'Web')
+    assert.equal(items[0].parsed.type, 'Link')
+  }
+  assert.equal(items[1].kind, 'save-url-details')
+})
+
 test('duplicate active and trashed URLs offer preview or restore & preview', () => {
   const library = makeLibrary()
   const existing = {
@@ -94,10 +111,10 @@ test('duplicate active and trashed URLs offer preview or restore & preview', () 
   }
 })
 
-test('unsupported URL-like text offers Add pin details prompt', () => {
+test('invalid URL-like text offers Add pin details prompt with universal link subtitle', () => {
   const library = makeLibrary()
   const items = buildCommandItems({
-    input: 'https://example.com/article',
+    input: 'http://127.0.0.1/test',
     library,
     scope: 'All pins',
     filters: {},
@@ -106,7 +123,7 @@ test('unsupported URL-like text offers Add pin details prompt', () => {
   assert.equal(items[0].kind, 'save-url-details')
   if (items[0].kind === 'save-url-details') {
     assert.equal(items[0].title, 'Add pin…')
-    assert.match(items[0].subtitle, /YouTube, Instagram, GitHub, Notion, or Medium/)
+    assert.match(items[0].subtitle, /valid public http\(s\) link/i)
   }
 })
 
@@ -135,6 +152,10 @@ test('switch queries prioritize matching scopes, collections, sources, views, an
     ['favorites', (i) => i.kind === 'switch-scope' && i.scope === 'Favorites'],
     ['development', (i) => i.kind === 'switch-scope' && i.scope === 'code'],
     ['youtube', (i) => i.kind === 'switch-scope' && i.scope === 'YouTube'],
+    ['discord', (i) => i.kind === 'switch-scope' && i.scope === 'Discord'],
+    ['spotify', (i) => i.kind === 'switch-scope' && i.scope === 'Spotify'],
+    ['reddit', (i) => i.kind === 'switch-scope' && i.scope === 'Reddit'],
+    ['hacker news', (i) => i.kind === 'switch-scope' && i.scope === 'Hacker News'],
     ['list', (i) => i.kind === 'switch-view' && i.view === 'List'],
     ['charcoal', (i) => i.kind === 'switch-theme' && i.theme === 'charcoal'],
     ['dark', (i) => i.kind === 'switch-theme' && (i.theme === 'charcoal' || i.theme === 'slate')],

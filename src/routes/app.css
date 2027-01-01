@@ -76,9 +76,26 @@
   --fallback-yt-ink: #a7261d;
   --fallback-md-bg: #e2ecdc;
   --fallback-md-ink: #1d422f;
+  --fallback-sp-bg: #e0f3e6;
+  --fallback-sp-ink: #135c2e;
+  --fallback-fg-bg: #ede7fa;
+  --fallback-fg-ink: #4a2d82;
+  --fallback-dr-bg: #fae4ee;
+  --fallback-dr-ink: #9c2b60;
+  --fallback-pt-bg: #fbe5e6;
+  --fallback-pt-ink: #9c1f28;
+  --fallback-ss-bg: #fcecd9;
+  --fallback-ss-ink: #9c4a12;
+  --fallback-lb-bg: #e4eef5;
+  --fallback-lb-ink: #1f445c;
+  --fallback-gr-bg: #f3ece0;
+  --fallback-gr-ink: #5a4224;
+  --fallback-web-bg: #eaeef4;
+  --fallback-web-ink: #2c384a;
   --rail: clamp(202px, 15.2vw, 240px);
   --radius: 13px;
   --pad: clamp(13px, 1.2vw, 22px);
+  --bar-height: 56px;
   color: var(--ink);
   background: var(--side);
   font-size: var(--text-md);
@@ -337,6 +354,22 @@
   --fallback-yt-ink: #f7b0a8;
   --fallback-md-bg: #222e26;
   --fallback-md-ink: #b2dbbd;
+  --fallback-sp-bg: #1d2f23;
+  --fallback-sp-ink: #94e2af;
+  --fallback-fg-bg: #2c2438;
+  --fallback-fg-ink: #cdbcf5;
+  --fallback-dr-bg: #36222c;
+  --fallback-dr-ink: #f2aecb;
+  --fallback-pt-bg: #362224;
+  --fallback-pt-ink: #f5adb2;
+  --fallback-ss-bg: #35291e;
+  --fallback-ss-ink: #f4c295;
+  --fallback-lb-bg: #1f2b33;
+  --fallback-lb-ink: #a6d0ea;
+  --fallback-gr-bg: #302920;
+  --fallback-gr-ink: #decba8;
+  --fallback-web-bg: #25282e;
+  --fallback-web-ink: #cfd8e6;
 }
 
 :root[data-theme='slate'] {
@@ -400,6 +433,22 @@
   --fallback-yt-ink: #f7b0b2;
   --fallback-md-bg: #1d2d2a;
   --fallback-md-ink: #a9dcc8;
+  --fallback-sp-bg: #182e26;
+  --fallback-sp-ink: #91e0b8;
+  --fallback-fg-bg: #26233b;
+  --fallback-fg-ink: #cabdf7;
+  --fallback-dr-bg: #332030;
+  --fallback-dr-ink: #f0aed0;
+  --fallback-pt-bg: #342127;
+  --fallback-pt-ink: #f5adb6;
+  --fallback-ss-bg: #322720;
+  --fallback-ss-ink: #f2c098;
+  --fallback-lb-bg: #1b2a38;
+  --fallback-lb-ink: #a4d1ee;
+  --fallback-gr-bg: #2c2824;
+  --fallback-gr-ink: #dccaa8;
+  --fallback-web-bg: #1f2836;
+  --fallback-web-ink: #cad7ec;
 }
 
 * { box-sizing: border-box }
@@ -434,13 +483,15 @@ svg.lucide { stroke-width: 1.7 }
 .app { height: 100dvh; display: flex; padding: 8px; width: 100%; position: relative; overflow: clip }
 .rail-spacer { flex: none; height: 100%; width: 0; pointer-events: none; transition: width .24s cubic-bezier(.22, 1, .36, 1) }
 .rail-spacer.docked { width: calc(var(--rail) - 8px) }
-.edge-trigger { position: absolute; left: 0; top: 0; bottom: 0; width: 20px; z-index: 5; background: transparent }
 main { background: var(--canvas); box-shadow: var(--surface); border-radius: var(--radius); display: flex;
   flex-direction: column; flex: 1; min-width: 0; position: relative; overflow: hidden; z-index: 1;
   transition: background-color .18s ease, color .18s ease, border-color .18s ease }
-.bar { display: flex; align-items: center; height: 56px; padding: 0 var(--pad); gap: 9px; flex-shrink: 0;
-  background: var(--canvas); border-bottom: 1px solid transparent; z-index: 2;
-  transition: background-color .18s ease, color .18s ease, border-color .18s ease, box-shadow .18s ease }
+.bar { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; height: var(--bar-height);
+  padding: 0 var(--pad); gap: 9px; background: var(--canvas); border-bottom: 1px solid transparent; z-index: 5;
+  transform: translateY(0); opacity: 1; will-change: transform;
+  transition: transform .28s cubic-bezier(.22, 1, .36, 1), opacity .2s ease,
+    background-color .18s ease, color .18s ease, border-color .18s ease, box-shadow .18s ease }
+.bar.hidden { transform: translateY(calc(-100% - 2px)); opacity: 0; pointer-events: none }
 .bar.scrolled { background: var(--popover); backdrop-filter: blur(18px) saturate(1.3);
   border-bottom-color: var(--line); box-shadow: 0 4px 16px -10px rgb(0 0 0 / 0.22) }
 h1 { margin: 0; font-size: var(--text-lg); letter-spacing: var(--track-heading); font-weight: var(--weight-semibold);
@@ -464,10 +515,11 @@ h1 { margin: 0; font-size: var(--text-lg); letter-spacing: var(--track-heading);
   border-radius: 99px; background: var(--accent); color: var(--accent-ink); font-size: 10px;
   font-weight: var(--weight-bold); display: grid; place-items: center; font-variant-numeric: tabular-nums;
   box-shadow: 0 0 0 2px var(--canvas); pointer-events: none }
-.viewport { flex: 1; min-height: 0; padding: 8px var(--pad) 88px; overflow-y: auto; scrollbar-width: thin;
+.viewport { flex: 1; min-height: 0; padding: calc(var(--bar-height) + 8px) var(--pad) 88px;
+  scroll-padding-top: calc(var(--bar-height) + 8px); overflow-y: auto; scrollbar-width: thin;
   scrollbar-color: var(--scrollbar) transparent }
-.filters { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; background: var(--canvas);
-  padding: 0 var(--pad) 10px; transition: background-color .18s ease }
+.filters { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 0 10px }
+.filters + .empty { height: calc(100% - 40px) }
 .filters button { display: flex; align-items: center; gap: 6px; border-radius: 7px; background: var(--accent-soft);
   color: var(--accent-soft-ink); font-size: var(--text-sm); font-weight: var(--weight-medium); padding: 5px 8px; overflow-wrap: anywhere }
 .empty { height: 100%; min-height: 200px; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -494,7 +546,7 @@ h1 { margin: 0; font-size: var(--text-lg); letter-spacing: var(--track-heading);
   .app, .app.compact { padding: 0 }
   .rail-spacer { display: none }
   main { border-radius: 0 }
-  .bar { height: 56px; gap: 6px }
+  .bar { height: var(--bar-height); gap: 6px }
   .segmented { display: none }
   .tools { margin-left: auto; gap: 4px }
   .tools .icon { width: 32px; height: 32px }

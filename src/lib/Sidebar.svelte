@@ -5,7 +5,7 @@
     CodeXml, WandSparkles, Folder, Palette, House, BriefcaseBusiness, Trophy, Smartphone,
   } from './icons.ts'
   import { tick } from 'svelte'
-  import { inScope, isPinUnavailable, sources } from './library.ts'
+  import { coreSources, inScope, isPinUnavailable, sources } from './library.ts'
   import Source from './Source.svelte'
   import SidebarIcon from './SidebarIcon.svelte'
   import { glideY, panelIn, panelOut } from './motion.ts'
@@ -18,7 +18,9 @@
     scope,
     overlay = false,
     floating = false,
+    flushTop = false,
     pinning = false,
+    shellEl = $bindable<HTMLDivElement | undefined>(undefined),
     navigate,
     toggle,
     onPin,
@@ -31,7 +33,9 @@
     scope: string
     overlay?: boolean
     floating?: boolean
+    flushTop?: boolean
     pinning?: boolean
+    shellEl?: HTMLDivElement | undefined
     navigate: (next: string) => void
     toggle: () => void
     onPin?: () => void
@@ -64,6 +68,14 @@
         inScope(pin, key) &&
         (key === 'Trash' || library.settings.expired || !isPinUnavailable(pin)),
     ).length
+  let visibleSources = $derived(
+    sources.filter(
+      (name) =>
+        coreSources.includes(name) ||
+        scope === name ||
+        library.pins.some((p) => !p.deleted && p.source === name),
+    ),
+  )
 
   let navEl = $state<HTMLElement | undefined>()
   let navPill = $state<HTMLSpanElement | undefined>()
@@ -85,6 +97,7 @@
     scope
     floating
     library.collections
+    visibleSources
     library.settings.counts
     navEl
     navPill
@@ -110,7 +123,8 @@
 {/snippet}
 
 <div
-  class={['sidebar-shell', { floating, pinning, overlay }]}
+  bind:this={shellEl}
+  class={['sidebar-shell', { floating, 'flush-top': flushTop, pinning, overlay }]}
   role="presentation"
   in:panelIn|global={{ side: 'left', overlay, floating }}
   out:panelOut|global={{ side: 'left', overlay, floating }}
@@ -154,7 +168,7 @@
       {/if}
     {/each}
     <h2>Sources</h2>
-    {#each sources as name}{@render link(name, name, null)}{/each}
+    {#each visibleSources as name}{@render link(name, name, null)}{/each}
   </nav>
   <button class="nav-item preferences" onclick={() => modal({ kind: 'settings' })}><Settings2 size={17} />Settings</button>
 </aside>
@@ -165,6 +179,7 @@
     transition: top .24s cubic-bezier(.22, 1, .36, 1), bottom .24s cubic-bezier(.22, 1, .36, 1), left .24s cubic-bezier(.22, 1, .36, 1) }
   .sidebar-shell.floating, .sidebar-shell.pinning { z-index: 6 }
   .sidebar-shell.floating { top: 56px; bottom: 14px; left: 10px }
+  .sidebar-shell.floating.flush-top { top: 14px }
   .sidebar-shell.floating::before { content: ''; position: absolute; top: -10px; bottom: -10px; left: -14px; width: 14px; z-index: -1 }
   aside { width: 100%; display: flex; flex-direction: column; padding: 0 12px 12px 4px; height: 100%;
     color: var(--ink-soft); background: var(--side); border: 1px solid transparent; border-radius: 0; box-shadow: none;

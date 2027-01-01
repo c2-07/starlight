@@ -264,7 +264,7 @@ test('isPinUnavailable catches invalid, limited, blocked, and expired pins witho
   const data = examples()
   assert.ok(data.pins.every((pin) => !isPinUnavailable(pin, now)))
   const base = data.pins[0]
-  assert.equal(isPinUnavailable({ ...base, url: 'https://example.com/unsupported' }, now), true)
+  assert.equal(isPinUnavailable({ ...base, url: 'http://127.0.0.1/bad' }, now), true)
   assert.equal(isPinUnavailable({ ...base, invalid: true }, now), true)
   assert.equal(isPinUnavailable({ ...base, limited: true }, now), true)
   assert.equal(isPinUnavailable({ ...base, title: 'Login · Instagram' }, now), true)
@@ -274,6 +274,17 @@ test('isPinUnavailable catches invalid, limited, blocked, and expired pins witho
   assert.equal(
     isPinUnavailable({ ...base, image: `https://scontent.cdninstagram.com/v/p.jpg?oe=${pastHex}` }, now),
     true,
+  )
+  assert.equal(
+    isPinUnavailable(
+      {
+        ...base,
+        image: `https://scontent.cdninstagram.com/v/p.jpg?oe=${pastHex}`,
+        cachedImage: '/api/media/0123456789abcdef0123456789abcdef.jpg',
+      },
+      now,
+    ),
+    false,
   )
 })
 
@@ -330,6 +341,32 @@ test('withPreview clears invalid flag on successful refresh and keeps it when st
   assert.equal(stillBroken.invalid, true)
 })
 
+test('withPreview merges meta and marks limited false when meta is returned without an image', () => {
+  const parsed = parseLink('https://news.ycombinator.com/item?id=42000123')
+  assert.ok(parsed)
+  const pin: Pin = {
+    id: 'hn-1',
+    ...parsed,
+    note: '',
+    favorite: false,
+    tags: [],
+    collections: [],
+    date: 1,
+    meta: { author: 'initial' },
+  }
+  const updated = withPreview(pin, pin, {
+    meta: { points: 245, comments: 88, domain: 'svelte.dev' },
+  })
+  assert.equal(updated.limited, false)
+  assert.equal(updated.image, undefined)
+  assert.deepEqual(updated.meta, {
+    author: 'initial',
+    points: 245,
+    comments: 88,
+    domain: 'svelte.dev',
+  })
+})
+
 test('themes catalog defines 6 cohesive light and dark palettes', () => {
   assert.equal(themes.length, 6)
   assert.equal(new Set(themes.map((t) => t.id)).size, 6)
@@ -374,4 +411,20 @@ test('loadLibrary migrates legacy background setting to theme and strips backgro
   }
   values.set(storageKey, JSON.stringify(valid))
   assert.equal(loadLibrary(storage, examples).settings.theme, 'dusk')
+})
+
+test('Discord refresh preserves custom titles and retains the last good profile on lookup failure', () => {
+  const parsed = parseLink('discord.com/users/123456789012345678')
+  assert.ok(parsed)
+  const discord = { id: '123456789012345678', created: '2015-12-07T16:13:12.216Z', badges: [] }
+  const pin: Pin = {
+    ...parsed, id: '1', note: '', favorite: false, tags: [], collections: [], date: 1,
+    title: 'Sam', meta: { author: 'Sam', handle: '@sam', discord }, cachedImage: '/api/media/old',
+  }
+  assert.equal(withPreview(pin, pin, { title: parsed.title, meta: { domain: 'discord.com' } }), pin)
+  assert.equal(withPreview(pin, pin, {}), pin)
+  const preview = { title: 'Sam Lee', image: 'https://cdn.discordapp.com/new.png', meta: { author: 'Sam Lee', discord } }
+  assert.equal(withPreview(pin, pin, preview).title, 'Sam Lee')
+  assert.equal(withPreview(pin, pin, preview).cachedImage, undefined)
+  assert.equal(withPreview({ ...pin, title: 'My friend' }, pin, preview).title, 'My friend')
 })

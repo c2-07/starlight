@@ -2,7 +2,7 @@
   import { animate } from 'motion'
   import { tick, untrack } from 'svelte'
   import {
-    Search, X, CheckCheck, Undo2, FolderPlus, Tags, Star, Download, Trash2,
+    Command, X, CheckCheck, Undo2, FolderPlus, Tags, Star, Download, Trash2,
   } from './icons.ts'
   import { exitEase, isReducedMotion, springs } from './motion.ts'
   import { dockPlaceholders, PLACEHOLDER_INTERVAL_MS } from './command.ts'
@@ -153,7 +153,7 @@
             aria-expanded={commandOpen}
             onclick={openCommand}
           >
-            <Search size={15} />
+            <Command size={15} />
             {#if query}
               <span class="dock-label">{query}</span>
             {:else}
