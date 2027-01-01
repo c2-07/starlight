@@ -327,6 +327,7 @@ async function materializeCandidates(
   const signal = options.signal ?? AbortSignal.timeout(10000)
 
   const items: CapturedItem[] = []
+  const previews = new Map<string, PreviewMetadata>()
   const repliesBySender = new Map<string, CapturedItem[]>()
 
   for (const candidate of candidates) {
@@ -340,7 +341,15 @@ async function materializeCandidates(
 
     if (!link) continue
 
-    const preview = await previewFn(link, signal).catch((): PreviewMetadata => ({}))
+    let preview = previews.get(link.key)
+    if (!preview) {
+      preview = await previewFn(link, signal).catch((): PreviewMetadata => ({}))
+      // Providers can also signal a failed lookup with empty metadata.
+      if (preview.title || preview.description || preview.image || preview.repository) {
+        previews.set(link.key, preview)
+      }
+    }
+
     const senderUsername =
       candidate.senderUsername ||
       (candidate.senderId ? await resolveSenderUsername(candidate.senderId, token, signal) : '')
