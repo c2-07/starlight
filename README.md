@@ -1,6 +1,8 @@
-# Starlight
+<img width="3148" height="2054" alt="image" src="https://github.com/user-attachments/assets/f89c0ba4-df9a-422b-a382-ff20e9a6bb87" /># Starlight
 
 Starlight is a personal library of YouTube, Instagram, GitHub, Notion and Medium links. It uses Svelte 5, Motion for JavaScript, SvelteKit's Node adapter and browser local storage.
+
+<img width="3148" height="2054" alt="image" src="https://github.com/user-attachments/assets/d7dade45-bcb4-4f7b-acfa-8ca6ca374ebd" />
 
 ## Interactive card gallery
 
