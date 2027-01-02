@@ -1,6 +1,7 @@
 # Starlight
-
 Starlight is a personal library supporting 20 sources — YouTube, Instagram, GitHub, Notion, Medium, X, Bluesky, Reddit, Hacker News, Substack, Spotify, Figma, Dribbble, Pinterest, Letterboxd, Goodreads, arXiv, npm, Discord, and universal Web links. It uses Svelte 5, Motion for JavaScript, SvelteKit's Node adapter, browser local storage, and optional local server persistence.
+
+<img width="3148" height="2054" alt="image" src="https://github.com/user-attachments/assets/d7dade45-bcb4-4f7b-acfa-8ca6ca374ebd" />
 
 ## Interactive card gallery
 
