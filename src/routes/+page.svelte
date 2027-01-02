@@ -161,7 +161,8 @@
   let current = $derived(library.pins.find((p) => p.id === details))
   let expanded = $derived(library.pins.find((p) => p.id === lightbox))
   let index = $derived(pins.findIndex((p) => p.id === lightbox))
-  let selection = $derived(pins.filter((p) => selected.includes(p.id)))
+  let selectedIds = $derived(new Set(selected))
+  let selection = $derived(pins.filter((p) => selectedIds.has(p.id)))
   let starred = $derived(selection.every((p) => p.favorite))
   let rail = $derived(mobile ? drawer : !collapsed)
   let docked = $derived(!mobile && !collapsed)
@@ -387,6 +388,7 @@
       failure = 'Could not load this library. Check browser storage permissions and available space. Existing data was left untouched.'
     }
     return () => {
+      flushDmPreviews()
       clearTimeout(timer)
       clearTimeout(syncDebounceTimer)
       clearTimeout(scrollSaveTimer)
@@ -623,7 +625,7 @@
       const ids = pins.slice(Math.min(start, end), Math.max(start, end) + 1).map((p) => p.id)
       selected = [...new Set([...selected, ...ids])]
     } else {
-      selected = selected.includes(pin.id) ? selected.filter((id) => id !== pin.id) : [...selected, pin.id]
+      selected = selectedIds.has(pin.id) ? selected.filter((id) => id !== pin.id) : [...selected, pin.id]
     }
   }
 
@@ -737,8 +739,48 @@
     }
   }
 
-  async function enrich(pin: Pin): Promise<void> {
-    pending = [...pending, pin.id]
+  type PreviewResult = { pin: Pin; data: PreviewMetadata }
+  const dmPreviews = new Map<string, PreviewResult>()
+  const previewRequests = new Map<string, symbol>()
+  let previewTimer: ReturnType<typeof setTimeout> | undefined
+
+  function flushDmPreviews(): void {
+    clearTimeout(previewTimer)
+    previewTimer = undefined
+    if (!dmPreviews.size) return
+    applyPreviews(dmPreviews)
+    dmPreviews.clear()
+  }
+
+  function applyPreviews(results: Map<string, PreviewResult>): void {
+    pending = pending.filter((id) => !results.has(id))
+    const refreshed: Pin[] = []
+    const hidden = new Set<string>()
+    const nextPins = library.pins.map((pin) => {
+      const result = results.get(pin.id)
+      if (!result || pin.url !== result.pin.url) return pin
+      const updated = withPreview(pin, result.pin, result.data)
+      if (!library.settings.expired && scope !== 'Trash' && isPinUnavailable(updated)) hidden.add(pin.id)
+      refreshed.push(updated)
+      return updated
+    })
+    if (!persist({ ...library, pins: nextPins })) return
+    if (library.settings.cacheThumbnails) {
+      for (const pin of refreshed) void cachePinThumbnail(pin)
+    }
+    if (hidden.size) {
+      selected = selected.filter((id) => !hidden.has(id))
+      if (hidden.has(details)) details = ''
+      notify('Expired or invalid link hidden — toggle Expired links in menu to view')
+    }
+  }
+
+  async function enrich(pin: Pin, fromDm = false): Promise<void> {
+    // A manual refresh or URL edit supersedes both in-flight and queued results.
+    dmPreviews.delete(pin.id)
+    const request = Symbol()
+    previewRequests.set(pin.id, request)
+    if (!pending.includes(pin.id)) pending = [...pending, pin.id]
     let data: PreviewMetadata = {}
     try {
       const response = await fetch('/api/preview', {
@@ -747,26 +789,18 @@
         body: pin.url,
         signal: AbortSignal.timeout(9000),
       })
-      if (response.ok) data = (await response.json()) as PreviewMetadata
+      if (response.ok) data = (await response.json()) ?? {}
     } catch {
       /* Local link and fallback title are already saved. */
     }
-    pending = pending.filter((id) => id !== pin.id)
-    const nextPins = library.pins.map((p) => withPreview(p, pin, data))
-    if (!persist({ ...library, pins: nextPins })) return
-    const updated = nextPins.find((p) => p.id === pin.id)
-    if (
-      updated &&
-      library.settings.cacheThumbnails &&
-      updated.image?.startsWith('https://') &&
-      updated.source !== 'GitHub'
-    ) {
-      cachePinThumbnail(updated)
-    }
-    if (updated && !library.settings.expired && scope !== 'Trash' && isPinUnavailable(updated)) {
-      selected = selected.filter((id) => id !== pin.id)
-      if (details === pin.id) details = ''
-      notify('Expired or invalid link hidden — toggle Expired links in menu to view')
+    if (previewRequests.get(pin.id) !== request) return
+    previewRequests.delete(pin.id)
+    if (fromDm) {
+      dmPreviews.set(pin.id, { pin, data })
+      // Start once per burst so slow responses cannot delay earlier results.
+      previewTimer ??= setTimeout(flushDmPreviews, 50)
+    } else {
+      applyPreviews(new Map([[pin.id, { pin, data }]]))
     }
   }
 
@@ -854,7 +888,7 @@
         }
         for (const pin of added) {
           if (!pin.image && pin.source !== 'GitHub' && !hasStructuredMeta(pin)) {
-            enrich(pin)
+            enrich(pin, true)
           } else if (
             pin.image?.startsWith('https://') &&
             pin.source !== 'GitHub' &&
@@ -1255,7 +1289,7 @@
 </script>
 
 <svelte:head><title>{heading} · Starlight</title></svelte:head>
-<svelte:window onkeydown={keydown} onpaste={paste} onstorage={sync} onresize={() => syncSegPill(true)}
+<svelte:window onpagehide={flushDmPreviews} onkeydown={keydown} onpaste={paste} onstorage={sync} onresize={() => syncSegPill(true)}
   onblur={() => {
     cancelPeekOpen()
     edgeIntent.reset()
@@ -1421,7 +1455,7 @@
           </div>
         {/if}
         {#if pins.length}
-          <Gallery {pins} {scope} previewing={lightbox} settings={library.settings} current={details} {selected} {pending} {select} {inspect} {preview} {change} unavailable={markUnavailable} />
+          <Gallery {pins} {scope} previewing={lightbox} settings={library.settings} current={details} {selectedIds} {pending} {select} {inspect} {preview} {change} unavailable={markUnavailable} />
         {:else}
           <div class="empty">
             {#if query || active.length}

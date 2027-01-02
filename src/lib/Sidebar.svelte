@@ -5,7 +5,7 @@
     CodeXml, WandSparkles, Folder, Palette, House, BriefcaseBusiness, Trophy, Smartphone,
   } from './icons.ts'
   import { tick } from 'svelte'
-  import { coreSources, inScope, isPinUnavailable, sources } from './library.ts'
+  import { coreSources, buildScopeIndex, sources } from './library.ts'
   import Source from './Source.svelte'
   import SidebarIcon from './SidebarIcon.svelte'
   import { glideY, panelIn, panelOut } from './motion.ts'
@@ -62,12 +62,7 @@
     football: Trophy,
     tech: Smartphone,
   }
-  const count = (key: string): number =>
-    library.pins.filter(
-      (pin) =>
-        inScope(pin, key) &&
-        (key === 'Trash' || library.settings.expired || !isPinUnavailable(pin)),
-    ).length
+  const counts = $derived(buildScopeIndex(library).counts)
   let visibleSources = $derived(
     sources.filter(
       (name) =>
@@ -118,7 +113,7 @@
     onclick={() => navigate(key)}>
     {#if Icon}<Icon size={17} />{:else}<Source source={name as SourceName} size={16} />{/if}
     <span>{name}</span>
-    {#if library.settings.counts}<small>{count(key)}</small>{/if}
+    {#if library.settings.counts}<small>{counts.get(key) ?? 0}</small>{/if}
   </button>
 {/snippet}
 

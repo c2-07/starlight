@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildCommandItems, commandPlaceholders, dockPlaceholders, PLACEHOLDER_INTERVAL_MS } from '../src/lib/command.ts'
 import { examples } from '../src/lib/examples.ts'
-import { defaults } from '../src/lib/library.ts'
+import { defaults, findPins } from '../src/lib/library.ts'
 import type { Library } from '../src/lib/types.ts'
 
 function makeLibrary(): Library {
@@ -184,4 +184,40 @@ test('placeholder hint lists rotate search, add, switch, and preview tips', () =
     assert.ok(dockText.includes(term), `dockPlaceholders missing "${term}"`)
     assert.ok(cmdText.includes(term), `commandPlaceholders missing "${term}"`)
   }
+})
+
+test('scope counts deduplicate memberships per row and keep pending visibility separate', () => {
+  const library = makeLibrary()
+  const pin = {
+    ...library.pins[0], id: 'same', source: 'GitHub' as const, url: 'https://github.com/org/project',
+    title: 'Needle', favorite: false, collections: ['a', 'a', 'GitHub', 'Favorites', 'Inbox'],
+  }
+  library.collections = [{ id: 'a', name: 'Alpha' }, { id: 'a', name: 'Beta', pinned: true }]
+  library.pins = [
+    { ...pin, date: 1 },
+    { ...pin, date: 2, collections: [], favorite: true },
+    { ...pin, date: 3, invalid: true },
+    { ...pin, date: 4, invalid: true, deleted: true },
+    { ...pin, date: 5, invalid: true, id: 'hidden', collections: ['Trash'] },
+  ]
+  const ctx = { library, scope: 'Trash', pending: ['same'], filters: {}, activeQuery: '', input: '' }
+  const items = buildCommandItems(ctx)
+  const scopes = items.filter((item) => item.kind === 'switch-scope')
+  assert.deepEqual(scopes.slice(0, 6).map((item) => [item.title, item.count]), [
+    ['All pins', 2], ['Inbox', 1], ['Favorites', 1], ['Trash', 2], ['Beta', 1], ['Alpha', 1],
+  ])
+  assert.equal(scopes.find((item) => item.scope === 'GitHub')?.count, 2)
+  assert.deepEqual(items.filter((item) => item.kind === 'pin').map((item) => item.pin.date), [3, 2, 1])
+
+  const results = buildCommandItems({ ...ctx, input: 'alpha beta' })
+  const pins = results.filter((item) => item.kind === 'pin')
+  assert.deepEqual(pins.map((item) => item.pin.date), [4, 3, 1])
+  assert.match(pins[1].subtitle, /Alpha, Beta/)
+  assert.equal(results.at(-1)?.subtitle, '1 pin in this view')
+
+  library.settings.expired = true
+  const expanded = buildCommandItems(ctx).filter((item) => item.kind === 'switch-scope')
+  assert.equal(expanded.find((item) => item.scope === 'All pins')?.count, 4)
+  const filtered = findPins(library, 'All pins', {}, 'alpha beta')
+  assert.deepEqual(filtered.map((pin) => pin.date), [3, 1])
 })

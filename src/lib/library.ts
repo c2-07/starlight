@@ -422,33 +422,40 @@ export function parseLink(input: unknown): ParsedLink | null {
 }
 
 export function matches(pin: Pin, query: string, collections: Collection[]): boolean {
-  const text = [
-    pin.title,
-    pin.source,
-    pin.url,
-    pin.description,
-    pin.note,
-    pin.type,
-    pin.meta?.author,
-    pin.meta?.handle,
-    pin.meta?.discord?.tag,
-    pin.meta?.discord?.badges?.join(' '),
-    pin.meta?.subreddit,
-    pin.meta?.domain,
-    ...pin.tags,
-    ...collections.filter((c) => pin.collections.includes(c.id)).map((c) => c.name),
-  ]
-    .join(' ')
-    .toLowerCase()
-  return query
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .every((term) => {
+  return createPinMatcher(query, collections)(pin)
+}
+
+export function createPinMatcher(query: string, collections: Collection[]): (pin: Pin) => boolean {
+  const terms = query.trim().toLowerCase().split(/\s+/)
+  // Imported collections can share an ID. Keep every name searchable.
+  const names = new Map<string, string>()
+  for (const { id, name } of collections) {
+    const previous = names.get(id)
+    names.set(id, previous ? `${previous} ${name}` : name)
+  }
+  return (pin) => {
+    const text = [
+      pin.title,
+      pin.source,
+      pin.url,
+      pin.description,
+      pin.note,
+      pin.type,
+      pin.meta?.author,
+      pin.meta?.handle,
+      pin.meta?.discord?.tag,
+      pin.meta?.discord?.badges?.join(' '),
+      pin.meta?.subreddit,
+      pin.meta?.domain,
+      ...pin.tags,
+      ...pin.collections.map((id) => names.get(id)),
+    ].join(' ').toLowerCase()
+    return terms.every((term) => {
       if (text.includes(term)) return true
       if (term.length < 4 || !/^[a-z]+$/.test(term)) return false
       return text.split(/[^a-z]+/).some((word) => closeWord(word, term))
     })
+  }
 }
 
 // Accept a single missing, extra, replaced or transposed letter in longer words.
@@ -598,6 +605,41 @@ export function inScope(pin: Pin, scope: string): boolean {
   return pin.source === scope || pin.collections.includes(scope)
 }
 
+export function buildScopeIndex(library: Library, pending: readonly string[] = [], includeTrash = false) {
+  const counts = new Map<string, number>()
+  const visible: Pin[] = []
+  const pendingIds = new Set(pending)
+  const now = Date.now()
+  function increment(key: string) {
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+
+  for (const pin of library.pins) {
+    if (pin.deleted) {
+      increment('Trash')
+      if (includeTrash) visible.push(pin)
+      continue
+    }
+    // inScope also accepts a live collection named Trash, which bypasses availability.
+    if (pin.collections.includes('Trash')) increment('Trash')
+    if (!library.settings.expired && isPinUnavailable(pin, now)) {
+      // Pending previews remain searchable but don't affect navigation counts.
+      if (pendingIds.has(pin.id)) visible.push(pin)
+      continue
+    }
+    visible.push(pin)
+    increment('All pins')
+    if (!pin.collections.length) increment('Inbox')
+    if (pin.favorite) increment('Favorites')
+    increment(pin.source)
+    for (const id of pin.collections.length > 1 ? new Set(pin.collections) : pin.collections) {
+      if (id === pin.source || id === 'All pins' || id === 'Inbox' || id === 'Favorites' || id === 'Trash') continue
+      increment(id)
+    }
+  }
+  return { counts, visible }
+}
+
 const BLOCKED_TITLE_RE =
   /^(just a moment|log ?in\b|sign ?in\b|instagram$|notion$|access denied|page not found|404\b|video unavailable|content unavailable)/i
 
@@ -648,6 +690,7 @@ export function findPins(
 ): Pin[] {
   const { pins, collections, settings } = library
   const { source, type, tag, date } = filters
+  const match = query ? createPinMatcher(query, collections) : undefined
   const hideUnavailable = scope !== 'Trash' && !settings.expired
   const since =
     date === 'Today'
@@ -666,7 +709,7 @@ export function findPins(
         (!type || pin.type === type) &&
         (!tag || pin.tags.includes(tag)) &&
         pin.date >= since &&
-        (!query || matches(pin, query, collections)),
+        (!match || match(pin)),
     )
     .sort((a, b) => {
       if (settings.view !== 'Timeline' && settings.order === 'Title A–Z') return a.title.localeCompare(b.title)
@@ -709,15 +752,17 @@ export function withPreview(pin: Pin, original: Pin, metadata: PreviewMetadata):
 }
 
 export function relatedPins(library: Library, pin: Pin): Pin[] {
-  return library.pins
-    .filter((p) => p.id !== pin.id && !p.deleted && (library.settings.expired || !isPinUnavailable(p)))
-    .map((p) => ({
-      pin: p,
-      score:
-        p.tags.filter((t) => pin.tags.includes(t)).length * 2 +
-        p.collections.filter((id) => pin.collections.includes(id)).length,
-    }))
-    .filter((item) => item.score)
+  const related: { pin: Pin; score: number }[] = []
+  for (const candidate of library.pins) {
+    if (candidate.id === pin.id || candidate.deleted) continue
+
+    let score = 0
+    for (const tag of candidate.tags) if (pin.tags.includes(tag)) score += 2
+    for (const id of candidate.collections) if (pin.collections.includes(id)) score++
+    if (!score || (!library.settings.expired && isPinUnavailable(candidate))) continue
+    related.push({ pin: candidate, score })
+  }
+  return related
     .sort((a, b) => b.score - a.score)
     .map((item) => item.pin)
 }

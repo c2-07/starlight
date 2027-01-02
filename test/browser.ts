@@ -2,6 +2,7 @@
 // fulfilled in memory from the build; no listener, Vite watcher or network API.
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { defaults, storageKey } from '../src/lib/library.ts'
 import { dockPlaceholders, PLACEHOLDER_INTERVAL_MS } from '../src/lib/command.ts'
 import type { Library, Pin } from '../src/lib/types.ts'
@@ -498,7 +499,31 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
   assert.equal(await delBtn.count(), 1)
   const delColor = await delBtn.evaluate((el) => getComputedStyle(el).color)
   assert.notEqual(delColor, 'rgb(32, 32, 34)')
+  if (!mobile) {
+    // Shift extends from the last click (2), even when a later card (4) is selected.
+    const ticks = page.locator('.tile .tick')
+    await ticks.nth(4).click()
+    await ticks.nth(2).click()
+    await ticks.nth(1).click({ modifiers: ['Shift'] })
+    await dock.getByText('4 selected').waitFor()
+    const pressed = await ticks.evaluateAll((buttons) =>
+      buttons.flatMap((button, i) => button.getAttribute('aria-pressed') === 'true' ? [i] : []),
+    )
+    assert.deepEqual(pressed, [0, 1, 2, 4])
+
+    // Export follows gallery order, independent of the order of clicks.
+    const [download] = await Promise.all([page.waitForEvent('download'), click('Export selection')])
+    const exported = JSON.parse(await readFile(await download.path(), 'utf8')) as Pick<Library, 'pins'>
+    const ids = await page.locator('.tile [data-pin-thumb]').evaluateAll((els) =>
+      els.map((el) => el.getAttribute('data-pin-thumb')),
+    )
+    assert.deepEqual(exported.pins.map((pin) => pin.id), pressed.map((i) => ids[i]))
+
+    await page.keyboard.press('Control+a')
+    assert.equal(await page.locator('.tile.selected').count(), await ticks.count())
+  }
   await dock.getByRole('button', { name: 'Clear selection' }).click()
+  assert.equal(await page.locator('.tile.selected').count(), 0)
   await dock.getByRole('button', { name: 'Open command center' }).waitFor()
   assert.ok(await dockHandle.evaluate((el) => el.isConnected && !el.classList.contains('selecting')))
 
@@ -611,7 +636,8 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
   await cmdInput.fill('github.com/vitejs/vite')
   await cmdInput.press('Enter')
   await cmdDialog.waitFor({ state: 'detached' })
-  await page.getByRole('button', { name: 'Inspect Vite' }).waitFor()
+  // Wait for enrichment to finish writing storage. The fallback "Inspect vitejs/vite" also matches a substring.
+  await page.getByRole('button', { name: 'Inspect Vite', exact: true }).waitFor()
   if (!mobile) {
     await dockTrigger.click()
     await cmdInput.fill('https://example.com/guide')
@@ -759,6 +785,32 @@ async function check(width: number, height: number, mobile: boolean): Promise<vo
     'daylight',
   )
   await escape()
+
+  const beforeFocusTest = await page.evaluate((key) => localStorage.getItem(key)!, storageKey)
+  // A distant card must reserve its caption before focus scrolls it into view.
+  await page.evaluate((key) => {
+    const lib = JSON.parse(localStorage.getItem(key) || '{}') as Library
+    Object.assign(lib.settings, { columns: 3, titles: true, previews: false })
+    localStorage.setItem(key, JSON.stringify(lib))
+  }, storageKey)
+  await page.reload()
+  const distant = page.locator('.tile').last()
+  await distant.waitFor()
+  const reserved = await distant.boundingBox()
+  assert.ok(reserved && reserved.y > height)
+  const item = distant.locator('.item')
+  await item.focus()
+  const focused = await item.boundingBox()
+  assert.ok(focused && focused.y < height && focused.y + focused.height > 0)
+  // The reveal animation scales the item without changing its layout height.
+  assert.equal(await item.evaluate((el) => el.clientHeight), reserved.height)
+  await page.keyboard.press('Space')
+  await page.locator('dialog[aria-label^="Preview "]').waitFor()
+  await escape()
+  await page.locator('dialog[aria-label^="Preview "]').waitFor({ state: 'detached' })
+  await page.evaluate(([key, value]) => localStorage.setItem(key, value), [storageKey, beforeFocusTest])
+  await page.reload()
+  await page.locator('.tile').first().waitFor()
 
   // Verify scroll-hide navbar (both desktop and mobile).
   const bar = page.locator('header.bar')

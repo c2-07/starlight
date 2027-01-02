@@ -24,7 +24,7 @@
     previewing = '',
     settings,
     current,
-    selected,
+    selectedIds,
     pending,
     select,
     inspect,
@@ -37,7 +37,7 @@
     previewing?: string
     settings: Settings
     current: string
-    selected: string[]
+    selectedIds: ReadonlySet<string>
     pending: string[]
     select: (pin: Pin, range?: boolean) => void
     inspect: (pin: Pin) => void
@@ -86,7 +86,7 @@
   })
 
   function open(event: MouseEvent, pin: Pin): void {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || selected.length) select(pin, event.shiftKey)
+    if (event.metaKey || event.ctrlKey || event.shiftKey || selectedIds.size) select(pin, event.shiftKey)
     else if (event.detail > 1) preview(pin)
     else inspect(pin)
   }
@@ -150,31 +150,34 @@
   </a>
 {/snippet}
 
-<div bind:this={grid} bind:clientWidth={width} class={['gallery', { list, selecting: selected.length > 0 }]}
+<div bind:this={grid} bind:clientWidth={width} class={['gallery', { list, selecting: selectedIds.size > 0 }]}
   style:height={list ? 'auto' : `${layout.height}px`}>
   {#if list}
     {#each pins as pin, i (pin.id)}
       {#if settings.view === 'Timeline' && (!i || day(pin.date) !== day(pins[i-1].date))}
         <h2>{day(pin.date)}</h2>
       {/if}
+      {const chosen = $derived(selectedIds.has(pin.id))}
       {const broken = $derived(!pending.includes(pin.id) && isPinUnavailable(pin))}
-      <article class={['row', { active: current === pin.id, selected: selected.includes(pin.id), unavailable: broken, 'previewing-source': previewing === pin.id }]} {@attach reveal(i)}>
+      <article class={['row', { active: current === pin.id, selected: chosen, unavailable: broken, 'previewing-source': previewing === pin.id }]} {@attach reveal(i)}>
         <button class="item" onclick={e => open(e, pin)}
           onkeydown={e => { if (e.key === ' ') { e.preventDefault(); e.stopPropagation(); preview(pin) } }}>
           <span class="thumb" data-pin-thumb={pin.id}><Artwork {pin} hidden={!settings.previews} onUnavailable={() => unavailable?.(pin)} /></span>
           <span class="row-text"><b>{pin.title}</b><span><Source source={pin.source} size={13} />{pin.source} · {timeAgo(pin.date)}{#if broken}<em class="row-status">Unavailable</em>{/if}</span></span>
           <span class="row-tags">{pin.tags.join(' · ')}</span>
         </button>
-        {@render controls(pin, selected.includes(pin.id))}
+        {@render controls(pin, chosen)}
       </article>
     {/each}
   {:else if width}
     {#each layout.cards as card, i (card.pin.id)}
       {const pin = $derived(card.pin)}
       {const moving = $derived(drag?.id === pin.id)}
+      {const chosen = $derived(selectedIds.has(pin.id))}
       {const broken = $derived(!pending.includes(pin.id) && isPinUnavailable(pin))}
-      <article data-layout class={['tile', { moving, active: current === pin.id, selected: selected.includes(pin.id),
+      <article data-layout class={['tile', { moving, active: current === pin.id, selected: chosen,
         captioned: card.captionHeight > 0, unavailable: broken, 'previewing-source': previewing === pin.id }]} style:width={`${layout.size}px`}
+        style:contain-intrinsic-height={`${card.imageHeight + card.captionHeight}px`}
         style:left={`${moving && drag ? drag.x : card.x}px`} style:top={`${moving && drag ? drag.y : card.y}px`}>
         {#key scope}
         <div class="inside" {@attach reveal(i)}>
@@ -199,7 +202,7 @@
               <span class="tags">{#each pin.tags as tag}<span>#{tag}</span>{/each}</span>
             {/if}
           </button>
-          {@render controls(pin, selected.includes(pin.id))}
+          {@render controls(pin, chosen)}
           {#if pending.includes(pin.id)}<span class="loading">Fetching preview…</span>
           {:else if broken}<span class="status-badge">Unavailable</span>{/if}
           {#if canvas}
@@ -224,6 +227,8 @@
 <style>
   .gallery { position: relative; width: 100%; isolation: isolate }
   .tile { position: absolute; top: 0; left: 0; border-radius: 10px; overflow: hidden; background: var(--tile-bg);
+    /* cardLayout supplies the full height even when the browser skips the contents. */
+    content-visibility: auto;
     container-type: inline-size; container-name: tile;
     box-shadow: 0 0 0 1px var(--tile-ring); transition: box-shadow .2s, background-color .18s }
   .captioned { background: var(--elevated); box-shadow: var(--tile-captioned-shadow) }

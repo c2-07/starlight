@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { setTimeout as delay } from 'node:timers/promises'
+import { processInstagramWebhook } from '../src/lib/server/instagram-dm.ts'
 import { createHmac } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -42,6 +44,62 @@ test.after(() => {
 function sign(body: string, secret: string): string {
   return 'sha256=' + createHmac('sha256', secret).update(body, 'utf8').digest('hex')
 }
+
+function sharedLinkBatch(keys: string[]) {
+  const messaging = keys.map((key, i) => ({
+    sender: { id: `sender-${i}` },
+    timestamp: 1000 + i,
+    message: {
+      mid: `msg-${i}`,
+      text: `note ${i}`,
+      attachments: [{
+        type: 'share',
+        payload: { url: `https://github.com/foo/${key}`, title: `fallback ${i}` },
+      }],
+    },
+  }))
+  return { object: 'instagram', entry: [{ messaging }] }
+}
+
+test('slow previews are reused per link within one batch while events keep their own metadata', async () => {
+  const payload = sharedLinkBatch(['one', 'two', 'one'])
+  let calls = 0
+  const options = {
+    fetchPreview: async () => {
+      await delay(20)
+      return { description: `preview ${++calls}` }
+    },
+  }
+  const items = await processInstagramWebhook(payload, options)
+  assert.equal(calls, 2)
+  assert.deepEqual(items.map(item => item.description), ['preview 1', 'preview 2', 'preview 1'])
+  assert.equal(items.length, 3)
+  for (const [i, item] of items.entries()) {
+    assert.equal(item.mid, `msg-${i}`)
+    assert.equal(item.senderId, `sender-${i}`)
+    assert.equal(item.receivedAt, 1000 + i)
+    assert.equal(item.note, `note ${i}`)
+    assert.equal(item.title, `fallback ${i}`)
+  }
+
+  const next = await processInstagramWebhook(payload, options)
+  assert.equal(calls, 4)
+  assert.equal(next[0].description, 'preview 3')
+})
+
+test('duplicates retry dropped connections and empty previews until a lookup succeeds', async () => {
+  let calls = 0
+  const items = await processInstagramWebhook(sharedLinkBatch(['one', 'one', 'one', 'one']), {
+    fetchPreview: async () => {
+      calls++
+      if (calls === 1) throw new TypeError('connection reset')
+      if (calls === 2) return {}
+      return { title: 'Recovered' }
+    },
+  })
+  assert.equal(calls, 3)
+  assert.deepEqual(items.map(item => item.title), ['fallback 0', 'fallback 1', 'Recovered', 'Recovered'])
+})
 
 test('webhook GET verifies Meta challenge token and rejects mismatches', async () => {
   process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN = 'my-secret-token'
